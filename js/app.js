@@ -242,13 +242,16 @@ function districtTeams(code, year) {
     .map(([t]) => +t).sort((a, b) => a - b);
 }
 
+// District seasons that didn't really happen (Israel 2026 was disrupted by war).
+const SKIP_DISTRICTS = { 2026: ['isr'] };
+
 function renderDistricts() {
   const year = +(state.ui.districtYear || YEARS.at(-1));
   $('#districtYear').innerHTML = [...YEARS].reverse().map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
   const counts = {};
   for (const t of Object.keys(state.data.epa[year] || {})) {
     const d = teamDistrict(t, year);
-    if (d && state.data.epa[year][t][7] > 0) counts[d] = (counts[d] || 0) + 1;
+    if (d && state.data.epa[year][t][7] > 0 && !SKIP_DISTRICTS[year]?.includes(d)) counts[d] = (counts[d] || 0) + 1;
   }
   const codes = Object.keys(counts).sort((a, b) => (DISTRICT_NAMES[a] || a).localeCompare(DISTRICT_NAMES[b] || b));
   const sel = state.ui.district && counts[state.ui.district] ? state.ui.district : codes[0];
