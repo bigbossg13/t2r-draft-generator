@@ -16,7 +16,7 @@ Offseason Fantasy FIRST picklist generator for Tractor2Robotics. Static site, ma
   - Desirability = 0.50·shooter + 0.25·pick/place + 0.25·awards. Each part is min-max scaled to 0–100 within the team pool.
   - EPA trend = slope of normalized EPA per season (increasing / flat / decreasing, threshold 0.5) plus the first→last change.
   - Weights and award keywords and points can be edited. EPA trend and OPR can be added as extra weights (both 0 by default).
-- **Team pools**: an event roster (TBA event key, including offseason events), an FRC district for any season 2023–2026 (no key needed), pasted team numbers, or all teams active in 2026.
+- **Team pools**: a 2027 SLFF region (Northeast, South, Central, Midwest, West/Pacific, Europe, Brazil; the regional codes are in `js/regions.js`, and rosters are pulled from TBA at build time), an event roster (TBA event key, including offseason events), an FRC district for any season 2023–2026 (no key needed), pasted team numbers, or all teams active in 2026.
 - **Picklists**
   - Lists save automatically in your browser. You can rename, duplicate, or delete them, and back up or import them as JSON. Each list can be exported to CSV.
   - Reorder teams by dragging, by typing a rank, or by sorting on a column (with undo).

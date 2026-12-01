@@ -1,9 +1,10 @@
 // Builds data/snapshot.json so the site loads instantly without anyone needing a TBA key.
 // Usage: TBA_KEY=xxxx node scripts/build-data.mjs   (TBA part is skipped if TBA_KEY is unset)
 import { writeFile, mkdir } from 'node:fs/promises';
-import { YEARS, fetchStatboticsYear, fetchTbaYear } from '../js/api.js';
+import { YEARS, fetchStatboticsYear, fetchTbaYear, fetchRegionRosters } from '../js/api.js';
+import { REGIONS, REGION_YEAR } from '../js/regions.js';
 
-const out = { info: {}, epa: {}, opr: {}, awards: {}, meta: { epaAt: null, tbaAt: null, tbaYears: [] } };
+const out = { info: {}, epa: {}, opr: {}, awards: {}, regions: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
 for (const y of YEARS) {
   process.stdout.write(`Statbotics ${y}… `);
   const { info, epa } = await fetchStatboticsYear(y);
@@ -24,6 +25,13 @@ if (key) {
   }
   out.meta.tbaAt = new Date().toISOString();
   out.meta.tbaYears = [...YEARS];
+  out.regions = await fetchRegionRosters(REGION_YEAR, REGIONS, key);
+  out.meta.regionsAt = new Date().toISOString();
+  for (const [r, evs] of Object.entries(out.regions)) {
+    const teams = new Set(Object.values(evs).flat());
+    const empty = Object.entries(evs).filter(([, t]) => !t.length).map(([c]) => c);
+    console.log(`Region ${r}: ${teams.size} teams${empty.length ? ` (no ${REGION_YEAR} roster yet: ${empty.join(', ')})` : ''}`);
+  }
 } else {
   console.log('TBA_KEY not set — skipping OPR & awards.');
 }

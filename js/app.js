@@ -1,4 +1,6 @@
 import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, validateTbaKey } from './api.js';
+import { REGIONS, REGION_YEAR } from './regions.js';
+import { fetchRegionRosters } from './api.js';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js';
 
 /* ---------------- storage ---------------- */
@@ -25,7 +27,7 @@ const state = {
 };
 
 function emptyData() {
-  const d = { info: {}, epa: {}, opr: {}, awards: {}, meta: { epaAt: null, tbaAt: null, tbaYears: [] } };
+  const d = { info: {}, epa: {}, opr: {}, awards: {}, regions: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
   for (const y of YEARS) { d.epa[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
   return d;
 }
@@ -96,12 +98,15 @@ async function initData() {
   if (epaSrc) { Object.assign(d.info, epaSrc.info); for (const y of YEARS) d.epa[y] = epaSrc.epa?.[y] || {}; d.meta.epaAt = epaSrc.meta.epaAt; }
   const tbaSrc = pick(cached, snap, 'tbaAt');
   if (tbaSrc) { for (const y of YEARS) { d.opr[y] = tbaSrc.opr?.[y] || {}; d.awards[y] = tbaSrc.awards?.[y] || {}; } d.meta.tbaAt = tbaSrc.meta.tbaAt; d.meta.tbaYears = tbaSrc.meta.tbaYears || []; }
+  const regSrc = pick(cached, snap, 'regionsAt');
+  if (regSrc?.regions) { d.regions = regSrc.regions; d.meta.regionsAt = regSrc.meta.regionsAt; }
   state.data = d;
 
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
   if (!Object.keys(d.epa[2026]).length || stale) await refreshEpa(!Object.keys(d.epa[2026]).length);
   refreshStatus();
   renderDistricts();
+  renderRegions();
   recompute();
 }
 
@@ -148,8 +153,12 @@ async function loadTba() {
     }
     state.data.meta.tbaAt = new Date().toISOString();
     state.data.meta.tbaYears = [...YEARS];
+    progress(0.99, `TBA ${REGION_YEAR} region rosters…`);
+    state.data.regions = await fetchRegionRosters(REGION_YEAR, REGIONS, key);
+    state.data.meta.regionsAt = new Date().toISOString();
     delete state.data._oprPct;
     persistData();
+    renderRegions();
     progress(1, 'OPR & awards loaded.');
     toast('OPR & awards loaded from TBA');
   } catch (e) {
@@ -218,7 +227,7 @@ function activePreset() {
 }
 
 function renderGenerator() {
-  $('#poolType').value = state.ui.poolType || 'event';
+  $('#poolType').value = state.ui.poolType || 'region';
   $('#eventKey').value = state.ui.eventKey || '';
   $('#pasteTeams').value = state.ui.pasteTeams || '';
   syncPoolFields();
@@ -245,6 +254,38 @@ function districtTeams(code, year) {
 // District seasons that didn't really happen (Israel 2026 was disrupted by war).
 const SKIP_DISTRICTS = { 2026: ['isr'] };
 
+function regionTeams(region) {
+  return [...new Set(Object.values(state.data.regions?.[region] || {}).flat())].sort((a, b) => a - b);
+}
+
+// team -> 2027 event codes, across all regions
+function teamRegionEvents(team) {
+  const out = [];
+  for (const [region, evs] of Object.entries(state.data.regions || {})) {
+    for (const [code, teams] of Object.entries(evs)) if (teams.includes(team)) out.push({ region, code });
+  }
+  return out;
+}
+
+function renderRegions() {
+  const sel = state.ui.region && REGIONS[state.ui.region] ? state.ui.region : Object.keys(REGIONS)[0];
+  $('#regionSel').innerHTML = Object.entries(REGIONS).map(([r, codes]) => {
+    const n = regionTeams(r).length;
+    return `<option value="${esc(r)}" ${r === sel ? 'selected' : ''}>${esc(r)} · ${codes.length} events${state.data.regions ? ` · ${n} teams` : ''}</option>`;
+  }).join('');
+  renderRegionHint();
+}
+function renderRegionHint() {
+  const r = $('#regionSel').value;
+  const evs = state.data.regions?.[r];
+  if (!evs) {
+    $('#regionHint').textContent = state.settings.tbaKey ? 'Rosters will be fetched from TBA when you generate.' : 'Rosters not loaded yet — add a TBA key in Settings or wait for the next site build.';
+    return;
+  }
+  const empty = REGIONS[r].filter((c) => !(evs[c] || []).length);
+  $('#regionHint').textContent = `${REGIONS[r].map((c) => `${c} (${(evs[c] || []).length})`).join(' · ')}` + (empty.length ? ` — ${empty.length} event${empty.length > 1 ? 's have' : ' has'} no ${REGION_YEAR} roster yet.` : '');
+}
+
 function renderDistricts() {
   const year = +(state.ui.districtYear || YEARS.at(-1));
   $('#districtYear').innerHTML = [...YEARS].reverse().map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
@@ -264,6 +305,7 @@ function syncPoolFields() {
   const t = $('#poolType').value;
   $('#eventField').classList.toggle('hidden', t !== 'event');
   $('#districtField').classList.toggle('hidden', t !== 'district');
+  $('#regionField').classList.toggle('hidden', t !== 'region');
   $('#pasteField').classList.toggle('hidden', t !== 'paste');
 }
 
@@ -276,6 +318,7 @@ function scoringChanged() {
 
 $('#poolType').onchange = () => { state.ui.poolType = $('#poolType').value; save(K.ui, state.ui); syncPoolFields(); };
 $('#eventKey').oninput = () => { state.ui.eventKey = $('#eventKey').value; save(K.ui, state.ui); };
+$('#regionSel').onchange = (e) => { state.ui.region = e.target.value; save(K.ui, state.ui); renderRegionHint(); };
 $('#districtSel').onchange = (e) => { state.ui.district = e.target.value; save(K.ui, state.ui); };
 $('#districtYear').onchange = (e) => { state.ui.districtYear = +e.target.value; save(K.ui, state.ui); renderDistricts(); };
 $('#pasteTeams').oninput = () => { state.ui.pasteTeams = $('#pasteTeams').value; save(K.ui, state.ui); };
@@ -302,6 +345,19 @@ async function resolvePool() {
     const teams = Object.entries(state.data.epa[2026] || {}).filter(([, v]) => v[7] > 0).map(([k]) => +k);
     if (!teams.length) throw new Error('EPA data is not loaded yet.');
     return { teams, label: 'All 2026 teams', pool: { type: 'all' } };
+  }
+  if (t === 'region') {
+    const region = $('#regionSel').value;
+    if (!regionTeams(region).length && state.settings.tbaKey) {
+      $('#genMsg').textContent = `Fetching ${REGION_YEAR} rosters from TBA…`;
+      state.data.regions = await fetchRegionRosters(REGION_YEAR, REGIONS, state.settings.tbaKey);
+      state.data.meta.regionsAt = new Date().toISOString();
+      persistData(); renderRegions();
+      $('#genMsg').textContent = '';
+    }
+    const teams = regionTeams(region);
+    if (!teams.length) throw new Error(`No ${REGION_YEAR} rosters found for ${region} yet.${state.settings.tbaKey ? ' TBA may not have published them.' : ' Add a TBA key in Settings to fetch them.'}`);
+    return { teams, label: `${region} ${REGION_YEAR}`, pool: { type: 'region', value: region } };
   }
   if (t === 'district') {
     const code = $('#districtSel').value;
@@ -513,14 +569,14 @@ $('#importFile').onchange = async (e) => {
 };
 $('#exportCsvBtn').onclick = () => {
   const l = activeList(); if (!l) return;
-  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', 'picks', 'notes'];
+  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `events_${REGION_YEAR}`, 'picks', 'notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const f = (v, d = 2) => (v == null ? '' : Number(v).toFixed(d));
   const lines = l.order.map((t, i) => {
     const r = state.rows.get(t);
     return [i + 1, t, r?.name, f(r?.score), f(r?.shooterEpa, 1), f(r?.pnpEpa, 1), ...YEARS.map((y) => r?.years[y].norm ?? ''),
       r?.awardPts.impact, r?.awardPts.ei, r?.awardPts.tech, r?.awardPts.culture, r?.awardTotal,
-      f(r?.trend, 2), r?.trendLabel, f(r?.trendDelta, 1), r?.years[2026].opr, pickCount(l, t), state.notes[t] || ''].map(q).join(',');
+      f(r?.trend, 2), r?.trendLabel, f(r?.trendDelta, 1), r?.years[2026].opr, teamRegionEvents(t).map((e) => e.code).join(' '), pickCount(l, t), state.notes[t] || ''].map(q).join(',');
   });
   download(`${l.name.replace(/[^\w-]+/g, '_')}.csv`, [head.join(','), ...lines].join('\n'), 'text/csv');
 };
@@ -536,7 +592,7 @@ function recompute() {
 function renderListMeta() {
   const l = activeList(); if (!l) return;
   const picked = l.order.filter((t) => isGone(l, t)).length;
-  const poolLabel = l.pool?.type === 'district' ? `District ${l.pool.value}` : l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
+  const poolLabel = l.pool?.type === 'region' ? `${l.pool.value} region ${REGION_YEAR}` : l.pool?.type === 'district' ? `District ${l.pool.value}` : l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
   $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} off the board · ${l.order.length - picked} available`;
 }
 
@@ -781,7 +837,8 @@ function renderDrawer(team) {
   const l = activeList();
   $('#dTeam').textContent = `${team} · ${r.name}`;
   const loc = [r.state, r.country].filter(Boolean).join(', ');
-  $('#dSub').textContent = [loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
+  const evs27 = teamRegionEvents(team);
+  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.code} (${e.region})`).join(', ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
   const comp = (k, label) => !state.scoring.weights[k] && (k === 'trend' || k === 'opr') ? '' : `<div class="comp-bar"><span>${label}</span><span class="track"><i style="width:${r.comps[k] ?? 0}%"></i></span><b>${r.comps[k] == null ? '—' : fmt(r.comps[k], 0)}</b></div>`;
   const delta = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
   const ap = r.awardPts || {};

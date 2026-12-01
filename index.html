@@ -57,6 +57,7 @@
         <label class="field">
           <span>Team pool</span>
           <select id="poolType">
+            <option value="region">2027 SLFF region</option>
             <option value="event">Event roster (event key)</option>
             <option value="district">FRC district</option>
             <option value="paste">Paste team numbers</option>
@@ -67,6 +68,11 @@
           <span>Event key <em class="hint">e.g. 2026cc, 2026casj</em></span>
           <input id="eventKey" placeholder="2026cc" autocomplete="off" />
         </label>
+        <div class="field hidden" id="regionField">
+          <span>Region <em class="hint">teams registered for its 2027 regionals</em></span>
+          <select id="regionSel" aria-label="Region"></select>
+          <p class="hint" id="regionHint"></p>
+        </div>
         <div class="field hidden" id="districtField">
           <span>District <em class="hint">teams that competed in it that season</em></span>
           <div class="district-row">

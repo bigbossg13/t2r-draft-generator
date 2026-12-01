@@ -130,6 +130,21 @@ export async function fetchEventTeams(eventKey, key) {
   throw new Error(key ? `No teams found for ${eventKey}.` : `No teams found for ${eventKey} on Statbotics. Offseason events need a TBA key (Settings).`);
 }
 
+/**
+ * Rosters for a set of regions: { [region]: { [eventCode]: [teamNumbers] } }.
+ * Events with no published roster yet come back as empty arrays.
+ */
+export async function fetchRegionRosters(year, regions, key, onProgress) {
+  const h = { 'X-TBA-Auth-Key': key };
+  const jobs = Object.entries(regions).flatMap(([region, codes]) => codes.map((code) => [region, code]));
+  const out = Object.fromEntries(Object.keys(regions).map((r) => [r, {}]));
+  await pool(jobs, 8, async ([region, code]) => {
+    const keys = await getJSON(`${TBA}/event/${year}${code}/teams/keys`, h).catch((e) => { if (e.fatal) throw e; return null; });
+    out[region][code] = (keys || []).map((k) => Number(k.replace('frc', ''))).sort((a, b) => a - b);
+  }, (d, n) => onProgress?.(d, n));
+  return out;
+}
+
 export async function validateTbaKey(key) {
   const s = await getJSON(`${TBA}/status`, { 'X-TBA-Auth-Key': key }, 1);
   return !!s;
