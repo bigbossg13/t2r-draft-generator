@@ -291,7 +291,15 @@ function renderDistricts() {
   const year = +(state.ui.districtYear || REGION_YEAR);
   $('#districtYear').innerHTML = [REGION_YEAR, ...YEARS].sort((a, b) => b - a).map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
   const counts = {};
-  if (year === REGION_YEAR) for (const [c, d] of Object.entries(state.data.districts || {})) { if (d.teams.length) counts[c] = d.teams.length; }
+  if (year === REGION_YEAR) {
+    // TBA sometimes lists the same district under two codes (e.g. 2027 fit + tx); keep the first.
+    const seen = new Set();
+    for (const [c, d] of Object.entries(state.data.districts || {}).sort(([a], [b]) => (DISTRICT_NAMES[b] ? 1 : 0) - (DISTRICT_NAMES[a] ? 1 : 0))) {
+      const sig = d.teams.join(',');
+      if (!d.teams.length || seen.has(sig)) continue;
+      seen.add(sig); counts[c] = d.teams.length;
+    }
+  }
   else for (const t of Object.keys(state.data.epa[year] || {})) {
     const d = teamDistrict(t, year);
     if (d && state.data.epa[year][t][7] > 0 && !SKIP_DISTRICTS[year]?.includes(d)) counts[d] = (counts[d] || 0) + 1;
