@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>T2R Draft Generator</title>
+  <meta name="description" content="Offseason Fantasy FIRST picklist generator using Statbotics EPA and TBA OPR/awards." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b9a97'/%3E%3Cpath d='M9 21l5-6 4 3 5-7' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><path d="M9 21l5-6 4 3 5-7" /></svg>
+      </span>
+      <div>
+        <div class="brand-title">T2R Draft Generator</div>
+        <div class="brand-sub">Offseason Fantasy FIRST picklists</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="pill" id="dataStatus" title="Data sources">
+        <span class="dot"></span><span id="dataStatusText">Loading data…</span>
+      </button>
+      <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+      <button class="icon-btn" id="themeBtn" title="Toggle theme" aria-label="Toggle theme">
+        <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <section class="card">
+        <div class="card-head">
+          <h2>Saved lists</h2>
+          <div class="row-gap">
+            <button class="ghost sm" id="importBtn" title="Import lists from a JSON backup">Import</button>
+            <button class="ghost sm" id="exportAllBtn" title="Download all lists as JSON">Backup</button>
+          </div>
+        </div>
+        <ul class="saved-lists" id="savedLists"></ul>
+        <input type="file" id="importFile" accept="application/json" hidden />
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>Generate</h2></div>
+
+        <label class="field">
+          <span>Team pool</span>
+          <select id="poolType">
+            <option value="event">Event roster (event key)</option>
+            <option value="paste">Paste team numbers</option>
+            <option value="all">All teams active in 2026</option>
+          </select>
+        </label>
+        <label class="field" id="eventField">
+          <span>Event key <em class="hint">e.g. 2026cc, 2026casj</em></span>
+          <input id="eventKey" placeholder="2026cc" autocomplete="off" />
+        </label>
+        <label class="field hidden" id="pasteField">
+          <span>Team numbers <em class="hint">any separator</em></span>
+          <textarea id="pasteTeams" rows="3" placeholder="254, 1678, 1323 …"></textarea>
+        </label>
+
+        <div class="field">
+          <span>Formula preset</span>
+          <div class="segmented" id="presets">
+            <button data-v="t2r">T2R default</button>
+            <button data-v="shooter">Shooter</button>
+            <button data-v="pnp">Pick/place</button>
+          </div>
+        </div>
+
+        <details class="sub" open>
+          <summary>Weights</summary>
+          <div id="weightSliders"></div>
+          <label class="toggle" style="margin:4px 0 8px" title="AutoRank leaves teams unscored if they have no shooter-year or no pick-and-place-year EPA. Turn on to score them from what they do have.">
+            <input type="checkbox" id="fillMissing" /><span class="track"></span><span>Score teams missing a game type</span>
+          </label>
+          <p class="hint">Desirability = weighted sum of each metric min-max scaled to 0–100 within the pool (T2R AutoRank). Shooter EPA = avg normalized EPA of 2024 &amp; 2026; pick/place = 2023 &amp; 2025.</p>
+        </details>
+
+        <button class="ghost wide" id="awardsBtn">Awards formula…</button>
+        <div class="gen-actions">
+          <button class="primary" id="generateBtn">Generate new list</button>
+          <button class="ghost" id="rerankBtn" title="Re-sort the open list with the current formula">Re-rank open list</button>
+        </div>
+        <p class="hint" id="genMsg"></p>
+      </section>
+    </aside>
+
+    <main class="main">
+      <section class="card list-card" id="listCard">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-art" aria-hidden="true"></div>
+          <h2>No list open</h2>
+          <p>Pick a team pool on the left and hit <strong>Generate new list</strong>. Lists save automatically in this browser.</p>
+        </div>
+
+        <div id="listView" class="hidden">
+          <div class="list-head">
+            <div class="list-title-wrap">
+              <input class="list-title" id="listName" aria-label="List name" />
+              <div class="list-meta" id="listMeta"></div>
+            </div>
+            <div class="row-gap wrap">
+              <span class="save-state" id="saveState">Saved</span>
+              <button class="ghost sm" id="dupBtn">Duplicate</button>
+              <button class="ghost sm" id="exportCsvBtn">CSV</button>
+              <button class="ghost sm danger" id="deleteBtn">Delete</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <input id="search" placeholder="Search team # or name" />
+            </div>
+            <label class="toggle" title="Each team can be picked twice before it leaves the board">
+              <input type="checkbox" id="doubleMode" /><span class="track"></span><span>Double picks</span>
+            </label>
+            <label class="toggle">
+              <input type="checkbox" id="hidePicked" /><span class="track"></span><span>Hide picked</span>
+            </label>
+            <select id="metric" title="Season column metric">
+              <option value="norm">Normalized EPA</option>
+              <option value="epa">EPA (points)</option>
+              <option value="pct">EPA percentile</option>
+              <option value="opr">Max OPR</option>
+            </select>
+            <button class="ghost sm" id="undoBtn" title="Undo last pick">Undo pick</button>
+            <div class="split">
+              <button class="primary" id="copyBtn">
+                <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+                Copy for Discord
+              </button>
+              <button class="primary caret" id="copyOptsBtn" aria-label="Copy options">▾</button>
+              <div class="popover hidden" id="copyOpts">
+                <label class="field"><span>Separator</span>
+                  <select id="copySep"><option value="newline">One per line</option><option value="comma">Comma</option><option value="space">Space</option></select>
+                </label>
+                <label class="field"><span>How many</span>
+                  <input id="copyLimit" type="number" min="0" placeholder="All available" />
+                </label>
+                <label class="check"><input type="checkbox" id="copyNumbered" /> Number the lines</label>
+                <p class="hint">Copies only team numbers of teams still available, in list order.</p>
+              </div>
+            </div>
+          </div>
+
+          <details class="notes-box" id="notesBox">
+            <summary>List notes</summary>
+            <textarea id="listNotes" rows="4" placeholder="Strategy, draft order, who's taking what…"></textarea>
+          </details>
+
+          <div class="table-wrap">
+            <table class="picklist" id="table">
+              <thead>
+                <tr>
+                  <th class="c-rank">#</th>
+                  <th class="c-team sortable" data-sort="team">Team</th>
+                  <th class="num sortable" data-sort="score" title="T2R desirability score (0–100)">Score</th>
+                  <th class="num sortable" data-sort="shooter" title="Average normalized EPA, 2024 &amp; 2026"><span class="gt shooter"></span>Shooter</th>
+                  <th class="num sortable" data-sort="pnp" title="Average normalized EPA, 2023 &amp; 2025"><span class="gt pnp"></span>P&amp;P</th>
+                  <th class="num sortable yr" data-sort="y2023"><span class="gt pnp"></span>2023</th>
+                  <th class="num sortable yr" data-sort="y2024"><span class="gt shooter"></span>2024</th>
+                  <th class="num sortable yr" data-sort="y2025"><span class="gt pnp"></span>2025</th>
+                  <th class="num sortable yr" data-sort="y2026"><span class="gt shooter"></span>2026</th>
+                  <th class="sortable c-sp" data-sort="trend" title="Normalized EPA slope per season, 2023–2026">Trend</th>
+                  <th class="num sortable c-opr" data-sort="opr" title="Best OPR in 2026">OPR '26</th>
+                  <th class="num sortable" data-sort="awards" title="T2R award points (Impact 60 · EI 45 · Tech 20 · Culture 5)">Awards</th>
+                  <th class="c-pick">Pick</th>
+                </tr>
+              </thead>
+              <tbody id="tbody"></tbody>
+            </table>
+            <button class="ghost wide hidden" id="moreBtn">Show more</button>
+          </div>
+          <div class="legend">
+            <span><span class="gt shooter"></span>Shooter season</span>
+            <span><span class="gt pnp"></span>Pick-and-place season</span>
+            <span class="hint">Drag ⋮⋮ to reorder · click a rank to type a new position · click a column header to sort the list by it</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Team drawer -->
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <div class="drawer-team" id="dTeam"></div>
+        <div class="drawer-sub" id="dSub"></div>
+      </div>
+      <button class="icon-btn" id="drawerClose" aria-label="Close">✕</button>
+    </div>
+    <div class="drawer-body" id="dBody"></div>
+  </aside>
+  <div class="scrim hidden" id="scrim"></div>
+
+  <!-- Modals -->
+  <dialog id="settingsDlg" class="dlg">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <label class="field">
+        <span>The Blue Alliance read API key</span>
+        <input id="tbaKey" type="password" autocomplete="off" placeholder="Paste your TBA key" />
+      </label>
+      <p class="hint">Needed for OPR, awards and offseason event rosters. Get one at thebluealliance.com/account. Stored only in this browser. EPA data from Statbotics needs no key.</p>
+      <div class="row-gap">
+        <button type="button" class="ghost" id="testKeyBtn">Test key</button>
+        <span class="hint" id="keyMsg"></span>
+      </div>
+      <div class="dlg-actions">
+        <button value="cancel" class="ghost">Close</button>
+        <button value="ok" class="primary" id="saveKeyBtn">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dataDlg" class="dlg">
+    <form method="dialog">
+      <h2>Data</h2>
+      <div id="dataSummary" class="data-summary"></div>
+      <div class="progress hidden" id="progress"><div class="bar" id="progressBar"></div></div>
+      <p class="hint" id="progressText"></p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" id="refreshEpaBtn">Refresh EPA (Statbotics)</button>
+        <button type="button" class="primary" id="loadTbaBtn">Load OPR &amp; awards (TBA)</button>
+        <button value="cancel" class="ghost">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="awardsDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h2>Awards formula</h2>
+      <p class="hint">From T2R-SeasonBot AutoRank. Every award a team won in 2023–2026 is checked in order Impact → EI → Technical → Culture; the first category whose keywords appear in the TBA award name scores. Keywords are one per line, case-insensitive (regex allowed). Awards that match nothing (Winner, Finalist, Dean's List…) score 0.</p>
+      <div class="award-cats" id="awardCats"></div>
+      <div class="row-gap"><button type="button" class="ghost sm" id="resetRulesBtn">Reset to T2R defaults</button></div>
+      <div class="dlg-actions">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="ok" class="primary" id="saveRulesBtn">Save formula</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

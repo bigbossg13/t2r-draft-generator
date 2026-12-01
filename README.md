@@ -1,0 +1,43 @@
+# T2R Draft Generator
+
+Offseason Fantasy FIRST picklist generator for Tractor2Robotics. Static site, made for GitHub Pages. There's no build step.
+
+## What it does
+
+- **Data**
+  - Statbotics EPA for 2023–2026 loads automatically, no key needed.
+  - TBA OPR and awards load with a TBA read key.
+- **T2R desirability formula**, ported from [T2R-SeasonBot](https://github.com/bigbossg13/T2R-SeasonBot) `AutoRank.py`:
+  - Shooter EPA = average normalized EPA for 2024 and 2026 (shooter games).
+  - Pick/place EPA = average normalized EPA for 2023 and 2025 (pick-and-place games).
+  - Awards = Impact 60 · Engineering Inspiration 45 · Technical 20 · Culture 5, matched by keyword.
+  - Desirability = 0.50·shooter + 0.25·pick/place + 0.25·awards. Each part is min-max scaled to 0–100 within the team pool.
+  - EPA trend = slope of normalized EPA per season (increasing / flat / decreasing, threshold 0.5) plus the first→last change.
+  - Weights and award keywords and points can be edited. EPA trend and OPR can be added as extra weights (both 0 by default).
+- **Team pools**: an event roster (TBA event key, including offseason events), pasted team numbers, or all teams active in 2026.
+- **Picklists**
+  - Lists save automatically in your browser. You can rename, duplicate, or delete them, and back up or import them as JSON. Each list can be exported to CSV.
+  - Reorder teams by dragging, by typing a rank, or by sorting on a column (with undo).
+  - Mark teams as picked, and undo the last pick. In **double-picks mode** a team can be picked twice before it leaves the board.
+  - Notes for each list, plus notes for each team that carry across all lists.
+  - **Copy for Discord** copies only the team numbers still available, in list order. Options: one per line, comma, or space; top N; numbered.
+
+## Deploy on GitHub Pages
+
+1. Settings → Pages → Source: **GitHub Actions**.
+2. (Optional but recommended) Settings → Secrets and variables → Actions → add `TBA_KEY` with your TBA read key. The deploy workflow then builds `data/snapshot.json` with EPA, OPR and awards, so the site loads instantly for everyone. The snapshot rebuilds on each push to `main` and weekly.
+3. Push to `main`, or run the workflow by hand.
+
+Without the secret, the site still works. EPA loads live from Statbotics. Anyone can paste their own TBA key in ⚙ Settings, which is stored only in their browser, then use **Data → Load OPR & awards**.
+
+## Local
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000. To build a data snapshot locally:
+
+```bash
+TBA_KEY=yourkey node scripts/build-data.mjs
+```

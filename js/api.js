@@ -1,0 +1,131 @@
+// Data access for Statbotics (EPA) and The Blue Alliance (OPR, awards, event rosters).
+// Works in the browser and in Node 18+ (used by scripts/build-data.mjs).
+
+export const YEARS = [2023, 2024, 2025, 2026];
+export const GAME_TYPES = {
+  2023: 'pnp', // Charged Up
+  2024: 'shooter', // Crescendo
+  2025: 'pnp', // Reefscape
+  2026: 'shooter', // Rebuilt
+};
+export const GAME_NAMES = { 2023: 'Charged Up', 2024: 'Crescendo', 2025: 'Reefscape', 2026: 'Rebuilt' };
+
+const SB = 'https://api.statbotics.io/v3';
+const TBA = 'https://www.thebluealliance.com/api/v3';
+
+// Event types we count for OPR (skip offseason 99 and preseason 100).
+const OFFICIAL_EVENT_TYPES = new Set([0, 1, 2, 3, 4, 5, 6]);
+
+async function getJSON(url, headers = {}, tries = 3) {
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(url, { headers });
+      if (res.status === 401) throw Object.assign(new Error('TBA rejected the API key (401).'), { fatal: true });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+      return await res.json();
+    } catch (e) {
+      lastErr = e;
+      if (e.fatal) throw e;
+      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+async function pool(items, limit, fn, onTick) {
+  let i = 0, done = 0;
+  const out = new Array(items.length);
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      out[idx] = await fn(items[idx], idx);
+      done++;
+      onTick?.(done, items.length);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+const r2 = (x) => (x == null || Number.isNaN(x) ? null : Math.round(x * 100) / 100);
+
+/**
+ * EPA for every team in a season.
+ * Returns { info: {team: [name, state, country, district, rookieYear]},
+ *           epa:  {team: [total, norm, percentile(0-1), auto, teleop, endgame, winrate, matches, rank]} }
+ */
+export async function fetchStatboticsYear(year, onProgress) {
+  const info = {}, epa = {};
+  for (let offset = 0; ; offset += 1000) {
+    const page = await getJSON(`${SB}/team_years?year=${year}&limit=1000&offset=${offset}`);
+    if (!page || !page.length) break;
+    for (const t of page) {
+      const e = t.epa || {};
+      const b = e.breakdown || {};
+      const rank = e.ranks?.total || {};
+      info[t.team] = [t.name, t.state, t.country, t.district, t.rookie_year];
+      epa[t.team] = [
+        r2(e.total_points), r2(e.norm), r2(rank.percentile),
+        r2(b.auto_points), r2(b.teleop_points), r2(b.endgame_points),
+        r2(t.record?.winrate), t.record?.count ?? 0, rank.rank ?? null,
+      ];
+    }
+    onProgress?.(Object.keys(epa).length);
+    if (page.length < 1000) break;
+  }
+  return { info, epa };
+}
+
+/**
+ * OPR + awards for a season from TBA (one request per event for each).
+ * Returns { opr: {team: [maxOPR, avgOPR, events]}, awards: {team: [[awardType, name, eventKey, eventType]]} }
+ */
+export async function fetchTbaYear(year, key, onProgress) {
+  const h = { 'X-TBA-Auth-Key': key };
+  const events = (await getJSON(`${TBA}/events/${year}/simple`, h)) || [];
+  // Awards come from every event (matches AutoRank, which uses each team's full award history);
+  // OPR only from official events.
+  const oprAcc = {}, awards = {};
+  await pool(events, 8, async (ev) => {
+    const [o, a] = await Promise.all([
+      OFFICIAL_EVENT_TYPES.has(ev.event_type) ? getJSON(`${TBA}/event/${ev.key}/oprs`, h).catch(() => null) : null,
+      getJSON(`${TBA}/event/${ev.key}/awards`, h).catch(() => null),
+    ]);
+    for (const [tk, v] of Object.entries(o?.oprs || {})) {
+      if (v == null || !Number.isFinite(v)) continue;
+      const t = tk.replace('frc', '');
+      (oprAcc[t] ||= []).push(v);
+    }
+    for (const aw of a || []) {
+      for (const rec of aw.recipient_list || []) {
+        if (!rec.team_key) continue;
+        const t = rec.team_key.replace('frc', '');
+        (awards[t] ||= []).push([aw.award_type, aw.name, ev.key, ev.event_type]);
+      }
+    }
+  }, (d, n) => onProgress?.(d, n));
+  const opr = {};
+  for (const [t, arr] of Object.entries(oprAcc)) {
+    opr[t] = [r2(Math.max(...arr)), r2(arr.reduce((s, x) => s + x, 0) / arr.length), arr.length];
+  }
+  return { opr, awards };
+}
+
+/** Team numbers attending an event. Tries TBA (needs key, covers offseason events), then Statbotics. */
+export async function fetchEventTeams(eventKey, key) {
+  eventKey = eventKey.trim().toLowerCase();
+  if (key) {
+    const keys = await getJSON(`${TBA}/event/${eventKey}/teams/keys`, { 'X-TBA-Auth-Key': key });
+    if (keys && keys.length) return keys.map((k) => Number(k.replace('frc', ''))).sort((a, b) => a - b);
+  }
+  const rows = await getJSON(`${SB}/team_events?event=${eventKey}&limit=500`);
+  if (rows && rows.length) return rows.map((r) => r.team).sort((a, b) => a - b);
+  throw new Error(key ? `No teams found for ${eventKey}.` : `No teams found for ${eventKey} on Statbotics. Offseason events need a TBA key (Settings).`);
+}
+
+export async function validateTbaKey(key) {
+  const s = await getJSON(`${TBA}/status`, { 'X-TBA-Auth-Key': key }, 1);
+  return !!s;
+}

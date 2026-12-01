@@ -1,0 +1,792 @@
+import { YEARS, GAME_TYPES, GAME_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, validateTbaKey } from './api.js';
+import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js';
+
+/* ---------------- storage ---------------- */
+const K = {
+  data: 't2r.data.v1', settings: 't2r.settings', lists: 't2r.lists', active: 't2r.active',
+  scoring: 't2r.scoring.v2', awards: 't2r.awards.v2', notes: 't2r.teamNotes', ui: 't2r.ui',
+};
+const load = (k, fb) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('save failed', k, e); return false; } };
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+/* ---------------- state ---------------- */
+const state = {
+  data: emptyData(),
+  settings: load(K.settings, { tbaKey: '', theme: null }),
+  scoring: mergeScoring(load(K.scoring, null)),
+  awards: load(K.awards, null) || clone(DEFAULT_AWARDS),
+  lists: load(K.lists, {}),
+  activeId: load(K.active, null),
+  notes: load(K.notes, {}),
+  ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}) },
+  rows: new Map(),
+  busy: false,
+};
+
+function emptyData() {
+  const d = { info: {}, epa: {}, opr: {}, awards: {}, meta: { epaAt: null, tbaAt: null, tbaYears: [] } };
+  for (const y of YEARS) { d.epa[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
+  return d;
+}
+function mergeScoring(s) {
+  return { ...clone(DEFAULT_SCORING), ...(s || {}), weights: { ...DEFAULT_SCORING.weights, ...(s?.weights || {}) } };
+}
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (x, d = 1) => (x == null || Number.isNaN(x) ? '—' : Number(x).toFixed(d));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+function toast(msg, action) {
+  const t = $('#toast');
+  t.innerHTML = esc(msg) + (action ? ` <button class="toast-act" style="margin-left:10px;text-decoration:underline;color:inherit">${esc(action.label)}</button>` : '');
+  t.classList.add('show');
+  t.style.pointerEvents = action ? 'auto' : 'none';
+  if (action) t.querySelector('.toast-act').onclick = () => { action.fn(); t.classList.remove('show'); };
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2400);
+}
+
+/* ---------------- theme ---------------- */
+function applyTheme() {
+  if (state.settings.theme) document.documentElement.dataset.theme = state.settings.theme;
+  else delete document.documentElement.dataset.theme;
+}
+$('#themeBtn').onclick = () => {
+  const cur = state.settings.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  state.settings.theme = cur === 'dark' ? 'light' : 'dark';
+  save(K.settings, state.settings);
+  applyTheme();
+};
+
+/* ---------------- data loading ---------------- */
+function setStatus(text, kind = 'ok') {
+  $('#dataStatusText').textContent = text;
+  $('#dataStatus .dot').className = 'dot ' + kind;
+}
+function refreshStatus() {
+  const nEpa = Object.keys(state.data.epa[2026] || {}).length;
+  if (!nEpa) return setStatus('No EPA data', 'warn');
+  const tba = hasTba(state.data);
+  setStatus(`EPA ${YEARS[0]}–${YEARS.at(-1)}${tba ? ' · OPR & awards' : ' · no TBA data'}`, tba ? 'ok' : 'warn');
+}
+
+function persistData() {
+  const { _oprPct, ...rest } = state.data;
+  if (!save(K.data, rest)) toast('Browser storage is full — data will reload next visit.');
+}
+
+async function initData() {
+  const cached = load(K.data, null);
+  let snap = null;
+  try {
+    const res = await fetch('data/snapshot.json', { cache: 'no-cache' });
+    if (res.ok) snap = await res.json();
+  } catch { /* no snapshot deployed */ }
+
+  const d = emptyData();
+  const pick = (a, b, key) => {
+    const ta = a?.meta?.[key] ? Date.parse(a.meta[key]) : 0;
+    const tb = b?.meta?.[key] ? Date.parse(b.meta[key]) : 0;
+    return ta >= tb ? (ta ? a : null) : b;
+  };
+  const epaSrc = pick(cached, snap, 'epaAt');
+  if (epaSrc) { Object.assign(d.info, epaSrc.info); for (const y of YEARS) d.epa[y] = epaSrc.epa?.[y] || {}; d.meta.epaAt = epaSrc.meta.epaAt; }
+  const tbaSrc = pick(cached, snap, 'tbaAt');
+  if (tbaSrc) { for (const y of YEARS) { d.opr[y] = tbaSrc.opr?.[y] || {}; d.awards[y] = tbaSrc.awards?.[y] || {}; } d.meta.tbaAt = tbaSrc.meta.tbaAt; d.meta.tbaYears = tbaSrc.meta.tbaYears || []; }
+  state.data = d;
+
+  const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
+  if (!Object.keys(d.epa[2026]).length || stale) await refreshEpa(!Object.keys(d.epa[2026]).length);
+  refreshStatus();
+  recompute();
+}
+
+async function refreshEpa(loud = true) {
+  if (state.busy) return;
+  state.busy = true;
+  setStatus('Loading EPA…', 'busy');
+  try {
+    for (const [i, y] of YEARS.entries()) {
+      progress(i / YEARS.length, `Statbotics ${y}…`);
+      const { info, epa } = await fetchStatboticsYear(y, (n) => progress((i + 0.5) / YEARS.length, `Statbotics ${y}: ${n} teams`));
+      // newer years overwrite team info
+      Object.assign(state.data.info, info);
+      state.data.epa[y] = epa;
+    }
+    state.data.meta.epaAt = new Date().toISOString();
+    delete state.data._oprPct;
+    persistData();
+    progress(1, 'EPA loaded.');
+    if (loud) toast('EPA data loaded from Statbotics');
+  } catch (e) {
+    console.error(e);
+    toast('Could not reach Statbotics: ' + e.message);
+  } finally {
+    state.busy = false;
+    refreshStatus();
+    renderDataSummary();
+    recompute();
+  }
+}
+
+async function loadTba() {
+  if (state.busy) return;
+  const key = state.settings.tbaKey;
+  if (!key) { toast('Add your TBA key in Settings first'); $('#dataDlg').close(); openSettings(); return; }
+  state.busy = true;
+  setStatus('Loading OPR & awards…', 'busy');
+  try {
+    for (const [i, y] of YEARS.entries()) {
+      const { opr, awards } = await fetchTbaYear(y, key, (d, n) => progress((i + d / n) / YEARS.length, `TBA ${y}: ${d}/${n} events`));
+      state.data.opr[y] = opr;
+      state.data.awards[y] = awards;
+    }
+    state.data.meta.tbaAt = new Date().toISOString();
+    state.data.meta.tbaYears = [...YEARS];
+    delete state.data._oprPct;
+    persistData();
+    progress(1, 'OPR & awards loaded.');
+    toast('OPR & awards loaded from TBA');
+  } catch (e) {
+    console.error(e);
+    progress(0, 'Error: ' + e.message);
+    toast(e.message);
+  } finally {
+    state.busy = false;
+    refreshStatus();
+    renderDataSummary();
+    recompute();
+  }
+}
+
+function progress(frac, text) {
+  const p = $('#progress');
+  p.classList.toggle('hidden', frac >= 1 && !state.busy);
+  $('#progressBar').style.width = `${Math.round(frac * 100)}%`;
+  $('#progressText').textContent = text;
+}
+
+function renderDataSummary() {
+  const d = state.data;
+  let html = '<div class="h">Season</div><div class="h">EPA teams</div><div class="h">OPR teams · award winners</div>';
+  for (const y of YEARS) {
+    html += `<div><span class="gt ${GAME_TYPES[y]}"></span>${y} <span class="hint">${GAME_NAMES[y]}</span></div>
+      <div>${Object.keys(d.epa[y] || {}).length || '—'}</div>
+      <div>${Object.keys(d.opr[y] || {}).length || '—'} · ${Object.keys(d.awards[y] || {}).length || '—'}</div>`;
+  }
+  const when = (s) => (s ? new Date(s).toLocaleString() : 'never');
+  html += `<div class="hint" style="grid-column:1/-1;margin-top:8px">EPA updated ${when(d.meta.epaAt)} · TBA updated ${when(d.meta.tbaAt)}</div>`;
+  $('#dataSummary').innerHTML = html;
+}
+
+$('#dataStatus').onclick = () => { renderDataSummary(); $('#dataDlg').showModal(); };
+$('#refreshEpaBtn').onclick = () => refreshEpa(true);
+$('#loadTbaBtn').onclick = () => loadTba();
+
+/* ---------------- settings ---------------- */
+function openSettings() { $('#tbaKey').value = state.settings.tbaKey || ''; $('#keyMsg').textContent = ''; $('#settingsDlg').showModal(); }
+$('#settingsBtn').onclick = openSettings;
+$('#testKeyBtn').onclick = async () => {
+  $('#keyMsg').textContent = 'Testing…';
+  try { await validateTbaKey($('#tbaKey').value.trim()); $('#keyMsg').textContent = 'Key works ✓'; }
+  catch (e) { $('#keyMsg').textContent = e.message; }
+};
+$('#saveKeyBtn').onclick = () => {
+  state.settings.tbaKey = $('#tbaKey').value.trim();
+  save(K.settings, state.settings);
+  toast(state.settings.tbaKey ? 'TBA key saved' : 'TBA key cleared');
+  if (state.settings.tbaKey && !hasTba(state.data)) setTimeout(() => { renderDataSummary(); $('#dataDlg').showModal(); }, 200);
+};
+
+/* ---------------- generator controls ---------------- */
+const WEIGHT_LABELS = { shooter: 'Shooter EPA (even yrs)', pnp: 'Pick/place EPA (odd yrs)', awards: 'Awards', trend: 'EPA trend (extra)', opr: 'OPR (extra)' };
+
+function setFill(input) {
+  const min = +input.min, max = +input.max;
+  input.style.setProperty('--fill', `${((+input.value - min) / (max - min)) * 100}%`);
+}
+
+function activePreset() {
+  const w = state.scoring.weights;
+  if (w.trend || w.opr) return null;
+  return Object.entries(PRESETS).find(([, p]) => Object.entries(p.weights).every(([k, v]) => w[k] === v))?.[0] || null;
+}
+
+function renderGenerator() {
+  $('#poolType').value = state.ui.poolType || 'event';
+  $('#eventKey').value = state.ui.eventKey || '';
+  $('#pasteTeams').value = state.ui.pasteTeams || '';
+  syncPoolFields();
+  const ap = activePreset();
+  $$('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.v === ap));
+  $('#fillMissing').checked = !!state.scoring.fillMissing;
+  $('#weightSliders').innerHTML = Object.entries(WEIGHT_LABELS).map(([k, label]) => `
+    <div class="slider-field">
+      <div class="slider-label"><span>${label}</span><output id="w-${k}-out">${state.scoring.weights[k]}</output></div>
+      <input type="range" min="0" max="100" step="5" value="${state.scoring.weights[k]}" data-w="${k}" />
+    </div>`).join('');
+  $$('#weightSliders input').forEach(setFill);
+}
+
+function syncPoolFields() {
+  const t = $('#poolType').value;
+  $('#eventField').classList.toggle('hidden', t !== 'event');
+  $('#pasteField').classList.toggle('hidden', t !== 'paste');
+}
+
+function scoringChanged() {
+  save(K.scoring, state.scoring);
+  recompute();
+  const l = activeList();
+  if (l) $('#genMsg').textContent = 'Scores updated. Use “Re-rank open list” to re-sort it.';
+}
+
+$('#poolType').onchange = () => { state.ui.poolType = $('#poolType').value; save(K.ui, state.ui); syncPoolFields(); };
+$('#eventKey').oninput = () => { state.ui.eventKey = $('#eventKey').value; save(K.ui, state.ui); };
+$('#pasteTeams').oninput = () => { state.ui.pasteTeams = $('#pasteTeams').value; save(K.ui, state.ui); };
+$('#presets').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.scoring.weights = { ...state.scoring.weights, trend: 0, opr: 0, ...PRESETS[b.dataset.v].weights };
+  renderGenerator(); scoringChanged();
+};
+$('#fillMissing').onchange = (e) => { state.scoring.fillMissing = e.target.checked; scoringChanged(); };
+$('#weightSliders').oninput = (e) => {
+  const k = e.target.dataset.w; if (!k) return;
+  state.scoring.weights[k] = +e.target.value; setFill(e.target);
+  $(`#w-${k}-out`).textContent = e.target.value;
+  const ap = activePreset();
+  $$('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.v === ap));
+  scoringChanged();
+};
+
+const rankRows = (rows) => rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.team - b.team);
+
+async function resolvePool() {
+  const t = $('#poolType').value;
+  if (t === 'all') {
+    const teams = Object.entries(state.data.epa[2026] || {}).filter(([, v]) => v[7] > 0).map(([k]) => +k);
+    if (!teams.length) throw new Error('EPA data is not loaded yet.');
+    return { teams, label: 'All 2026 teams', pool: { type: 'all' } };
+  }
+  if (t === 'paste') {
+    const teams = [...new Set(($('#pasteTeams').value.match(/\d{1,5}/g) || []).map(Number))];
+    if (!teams.length) throw new Error('Paste at least one team number.');
+    return { teams, label: `Custom (${teams.length})`, pool: { type: 'paste' } };
+  }
+  const key = $('#eventKey').value.trim().toLowerCase();
+  if (!key) throw new Error('Enter an event key, e.g. 2026cc.');
+  const teams = await fetchEventTeams(key, state.settings.tbaKey);
+  return { teams, label: key, pool: { type: 'event', value: key } };
+}
+
+$('#generateBtn').onclick = async () => {
+  const btn = $('#generateBtn');
+  btn.disabled = true; btn.textContent = 'Generating…';
+  $('#genMsg').textContent = '';
+  try {
+    const { teams, label, pool } = await resolvePool();
+    const rows = rankRows(scoreTeams(teams, state.data, state.scoring, state.awards));
+    const now = new Date();
+    const list = {
+      id: uid(),
+      name: `${label} · ${now.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`,
+      createdAt: now.toISOString(), updatedAt: now.toISOString(),
+      order: rows.map((r) => r.team), picks: {}, pickLog: [], doubleMode: false, notes: '', pool,
+    };
+    state.lists[list.id] = list;
+    openList(list.id);
+    persistLists();
+    toast(`Generated ${rows.length} teams`);
+  } catch (e) {
+    $('#genMsg').textContent = e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Generate new list';
+  }
+};
+
+$('#rerankBtn').onclick = () => {
+  const l = activeList(); if (!l) return toast('Open a list first');
+  const prev = [...l.order];
+  const rows = rankRows(scoreTeams(l.order, state.data, state.scoring, state.awards));
+  l.order = rows.map((r) => r.team);
+  touch(l); recompute();
+  $('#genMsg').textContent = '';
+  toast('List re-ranked with current formula', { label: 'Undo', fn: () => { l.order = prev; touch(l); renderList(); } });
+};
+
+/* ---------------- awards formula dialog ---------------- */
+let draftAwards = null;
+function renderAwardCats() {
+  $('#awardCats').innerHTML = AWARD_CATS.map((c) => `
+    <div class="award-cat">
+      <div class="award-cat-head"><strong>${AWARD_LABELS[c]}</strong>
+        <label class="field inline"><span>Points</span><input type="number" step="1" data-pts="${c}" value="${esc(draftAwards.points[c])}" /></label></div>
+      <textarea class="mono" rows="${c === 'tech' || c === 'culture' ? 5 : 2}" data-pat="${c}">${esc((draftAwards.patterns[c] || []).join('\n'))}</textarea>
+    </div>`).join('');
+}
+function readAwardCats() {
+  for (const c of AWARD_CATS) {
+    draftAwards.points[c] = +$(`[data-pts=${c}]`).value || 0;
+    draftAwards.patterns[c] = $(`[data-pat=${c}]`).value.split('\n').map((x) => x.trim()).filter(Boolean);
+  }
+}
+$('#awardsBtn').onclick = () => {
+  draftAwards = { points: { ...DEFAULT_AWARDS.points, ...state.awards.points }, patterns: { ...clone(DEFAULT_AWARDS.patterns), ...clone(state.awards.patterns || {}) } };
+  renderAwardCats(); $('#awardsDlg').showModal();
+};
+$('#resetRulesBtn').onclick = () => { draftAwards = clone(DEFAULT_AWARDS); renderAwardCats(); };
+$('#saveRulesBtn').onclick = () => {
+  readAwardCats();
+  state.awards = draftAwards; save(K.awards, state.awards);
+  recompute();
+  toast(hasTba(state.data) ? 'Awards formula saved' : 'Formula saved — load OPR & awards from TBA (Data) to use it');
+};
+
+/* ---------------- lists ---------------- */
+const activeList = () => state.lists[state.activeId] || null;
+function persistLists() { save(K.lists, state.lists); save(K.active, state.activeId); renderSavedLists(); }
+let saveTimer;
+function touch(l) {
+  l.updatedAt = new Date().toISOString();
+  $('#saveState').textContent = 'Saving…';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { persistLists(); $('#saveState').textContent = 'Saved ✓'; renderListMeta(); }, 250);
+}
+
+function renderSavedLists() {
+  const ls = Object.values(state.lists).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  $('#savedLists').innerHTML = ls.length ? ls.map((l) => `
+    <li class="${l.id === state.activeId ? 'active' : ''}"><button data-id="${l.id}">
+      <span class="sl-name">${esc(l.name)}</span><span class="sl-meta">${l.order.length} · ${relTime(l.updatedAt)}</span>
+    </button></li>`).join('') : '<li class="none">Nothing saved yet.</li>';
+}
+$('#savedLists').onclick = (e) => { const b = e.target.closest('button[data-id]'); if (b) openList(b.dataset.id); };
+
+function relTime(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function openList(id) {
+  state.activeId = id; state.ui.shown = 250; state.ui.sort = null;
+  save(K.active, id);
+  recompute();
+  renderSavedLists();
+}
+
+$('#listName').oninput = (e) => { const l = activeList(); if (!l) return; l.name = e.target.value || 'Untitled list'; touch(l); };
+$('#listNotes').oninput = (e) => { const l = activeList(); if (!l) return; l.notes = e.target.value; touch(l); };
+$('#dupBtn').onclick = () => {
+  const l = activeList(); if (!l) return;
+  const c = { ...clone(l), id: uid(), name: l.name + ' (copy)', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  state.lists[c.id] = c; openList(c.id); persistLists(); toast('List duplicated');
+};
+$('#deleteBtn').onclick = () => {
+  const l = activeList(); if (!l) return;
+  if (!confirm(`Delete “${l.name}”? This can't be undone.`)) return;
+  delete state.lists[l.id];
+  state.activeId = Object.values(state.lists).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id || null;
+  persistLists(); recompute(); toast('List deleted');
+};
+$('#doubleMode').onchange = (e) => { const l = activeList(); if (!l) return; l.doubleMode = e.target.checked; touch(l); renderList(); };
+$('#hidePicked').onchange = (e) => { state.ui.hidePicked = e.target.checked; save(K.ui, state.ui); renderList(); };
+$('#metric').onchange = (e) => { state.ui.metric = e.target.value; save(K.ui, state.ui); renderList(); };
+$('#search').oninput = (e) => { state.ui.search = e.target.value.trim().toLowerCase(); renderList(); };
+$('#moreBtn').onclick = () => { state.ui.shown += 250; renderList(); };
+
+/* ---------------- picks ---------------- */
+const maxPicks = (l) => (l.doubleMode ? 2 : 1);
+const pickCount = (l, t) => l.picks[t] || 0;
+const isGone = (l, t) => pickCount(l, t) >= maxPicks(l);
+
+function togglePick(team) {
+  const l = activeList(); if (!l) return;
+  const c = pickCount(l, team);
+  if (c < maxPicks(l)) { l.picks[team] = c + 1; l.pickLog.push(team); }
+  else { delete l.picks[team]; l.pickLog = l.pickLog.filter((t) => t !== team); }
+  touch(l); renderList();
+}
+$('#undoBtn').onclick = () => {
+  const l = activeList(); if (!l || !l.pickLog.length) return toast('No picks to undo');
+  const t = l.pickLog.pop();
+  l.picks[t] = (l.picks[t] || 1) - 1;
+  if (!l.picks[t]) delete l.picks[t];
+  touch(l); renderList(); toast(`Un-picked ${t}`);
+};
+
+/* ---------------- copy for discord ---------------- */
+function syncCopyOpts() {
+  $('#copySep').value = state.ui.copySep; $('#copyLimit').value = state.ui.copyLimit; $('#copyNumbered').checked = state.ui.copyNumbered;
+}
+$('#copyOptsBtn').onclick = (e) => { e.stopPropagation(); $('#copyOpts').classList.toggle('hidden'); };
+document.addEventListener('click', (e) => { if (!e.target.closest('.split')) $('#copyOpts').classList.add('hidden'); });
+$('#copySep').onchange = (e) => { state.ui.copySep = e.target.value; save(K.ui, state.ui); };
+$('#copyLimit').oninput = (e) => { state.ui.copyLimit = e.target.value; save(K.ui, state.ui); };
+$('#copyNumbered').onchange = (e) => { state.ui.copyNumbered = e.target.checked; save(K.ui, state.ui); };
+$('#copyBtn').onclick = async () => {
+  const l = activeList(); if (!l) return;
+  let teams = l.order.filter((t) => !isGone(l, t));
+  const n = parseInt(state.ui.copyLimit, 10);
+  if (n > 0) teams = teams.slice(0, n);
+  const sep = { newline: '\n', comma: ', ', space: ' ' }[state.ui.copySep] || '\n';
+  const text = state.ui.copyNumbered && state.ui.copySep === 'newline'
+    ? teams.map((t, i) => `${i + 1}. ${t}`).join('\n')
+    : teams.join(sep);
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  toast(`Copied ${teams.length} team numbers`);
+};
+
+/* ---------------- export / import ---------------- */
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('#exportAllBtn').onclick = () => {
+  download(`t2r-picklists-${new Date().toISOString().slice(0, 10)}.json`,
+    JSON.stringify({ version: 1, lists: state.lists, teamNotes: state.notes, scoring: state.scoring, awards: state.awards }, null, 2), 'application/json');
+};
+$('#importBtn').onclick = () => $('#importFile').click();
+$('#importFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    let n = 0;
+    for (const l of Object.values(j.lists || {})) { if (l?.order) { state.lists[l.id || uid()] = l; n++; } }
+    Object.assign(state.notes, j.teamNotes || {});
+    save(K.notes, state.notes);
+    persistLists(); recompute();
+    toast(`Imported ${n} lists`);
+  } catch (err) { toast('Import failed: ' + err.message); }
+  e.target.value = '';
+};
+$('#exportCsvBtn').onclick = () => {
+  const l = activeList(); if (!l) return;
+  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', 'picks', 'notes'];
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const f = (v, d = 2) => (v == null ? '' : Number(v).toFixed(d));
+  const lines = l.order.map((t, i) => {
+    const r = state.rows.get(t);
+    return [i + 1, t, r?.name, f(r?.score), f(r?.shooterEpa, 1), f(r?.pnpEpa, 1), ...YEARS.map((y) => r?.years[y].norm ?? ''),
+      r?.awardPts.impact, r?.awardPts.ei, r?.awardPts.tech, r?.awardPts.culture, r?.awardTotal,
+      f(r?.trend, 2), r?.trendLabel, f(r?.trendDelta, 1), r?.years[2026].opr, pickCount(l, t), state.notes[t] || ''].map(q).join(',');
+  });
+  download(`${l.name.replace(/[^\w-]+/g, '_')}.csv`, [head.join(','), ...lines].join('\n'), 'text/csv');
+};
+
+/* ---------------- rendering ---------------- */
+function recompute() {
+  const l = activeList();
+  state.rows = new Map();
+  if (l) for (const r of scoreTeams(l.order, state.data, state.scoring, state.awards)) state.rows.set(r.team, r);
+  renderList();
+}
+
+function renderListMeta() {
+  const l = activeList(); if (!l) return;
+  const picked = l.order.filter((t) => isGone(l, t)).length;
+  const poolLabel = l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
+  $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} off the board · ${l.order.length - picked} available`;
+}
+
+function metricCell(yr, metric) {
+  const v = metric === 'pct' ? (yr.pct != null ? yr.pct * 100 : null) : metric === 'norm' ? yr.norm : metric === 'opr' ? yr.opr : yr.epa;
+  if (v == null) return '<span class="na">—</span>';
+  const p = metric === 'opr' ? yr.oprPct : yr.pct;
+  const alpha = p == null ? 0 : (Math.max(0, p - 0.5) * 0.44).toFixed(3);
+  const d = metric === 'norm' || metric === 'pct' ? 0 : 1;
+  return `<span class="yr-cell" style="background:rgba(var(--heat),${alpha})" title="${yr.pct != null ? `Top ${Math.max(1, Math.round((1 - yr.pct) * 100))}% EPA` : ''}">${fmt(v, d)}</span>`;
+}
+
+function spark(r) {
+  const pts = YEARS.map((y, i) => [i, r.years[y].norm]).filter((p) => p[1] != null);
+  if (!pts.length) return '<span class="na">—</span>';
+  const vs = pts.map((p) => p[1]);
+  const mid = (Math.max(...vs) + Math.min(...vs)) / 2;
+  const span = Math.max(160, Math.max(...vs) - Math.min(...vs)); // keep small wiggles small
+  const X = (i) => 4 + i * 16, Y = (v) => 12 - ((v - mid) / span) * 18;
+  const path = pts.map((p, k) => `${k ? 'L' : 'M'}${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join(' ');
+  const dots = pts.map((p) => `<circle class="p-${GAME_TYPES[YEARS[p[0]]]}" cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="2.6"/>`).join('');
+  return `<svg class="spark" viewBox="0 0 56 24" aria-hidden="true"><path d="${path}"/>${dots}</svg>`;
+}
+
+function trendText(r) {
+  if (r.trend == null) return '';
+  const arrow = r.trendLabel === 'increasing' ? '▲' : r.trendLabel === 'decreasing' ? '▼' : '▬';
+  return `<span class="delta ${r.trendLabel}" title="${r.trendLabel}: normalized EPA ${r.trend > 0 ? '+' : ''}${r.trend.toFixed(1)} per season">${arrow} ${r.trend > 0 ? '+' : ''}${r.trend.toFixed(0)}</span>`;
+}
+
+function renderList() {
+  const l = activeList();
+  $('#emptyState').classList.toggle('hidden', !!l);
+  $('#listView').classList.toggle('hidden', !l);
+  if (!l) return;
+
+  if (document.activeElement !== $('#listName')) $('#listName').value = l.name;
+  if (document.activeElement !== $('#listNotes')) $('#listNotes').value = l.notes || '';
+  if (l.notes) $('#notesBox').open = true;
+  $('#doubleMode').checked = !!l.doubleMode;
+  $('#hidePicked').checked = state.ui.hidePicked;
+  $('#metric').value = state.ui.metric;
+  $('#undoBtn').disabled = !l.pickLog.length;
+  $$('.picklist th.sortable').forEach((th) => {
+    th.classList.toggle('sorted', state.ui.sort?.key === th.dataset.sort);
+    th.classList.toggle('asc', state.ui.sort?.key === th.dataset.sort && state.ui.sort.dir === 1);
+  });
+  renderListMeta();
+
+  const q = state.ui.search;
+  const visible = [];
+  l.order.forEach((t, i) => {
+    if (state.ui.hidePicked && isGone(l, t)) return;
+    if (q) {
+      const r = state.rows.get(t);
+      if (!String(t).startsWith(q) && !(r?.name || '').toLowerCase().includes(q)) return;
+    }
+    visible.push([t, i]);
+  });
+
+  const max = maxPicks(l);
+  const html = visible.slice(0, state.ui.shown).map(([t, i]) => {
+    const r = state.rows.get(t) || { team: t, name: '—', years: Object.fromEntries(YEARS.map((y) => [y, {}])), comps: {}, awardPts: null, awardTotal: 0 };
+    const c = pickCount(l, t);
+    const cls = c >= max ? 'picked' : c > 0 ? 'half' : '';
+    const pickLabel = c === 0 ? 'Pick' : max === 2 ? `${c} of 2` : 'Picked';
+    const pickCls = c >= max ? 'full' : c > 0 ? 'p1' : '';
+    return `<tr data-team="${t}" class="${cls}">
+      <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
+      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
+      <td class="num"><span class="score"><span class="score-bar"><i style="width:${r.score || 0}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
+      <td class="num">${r.shooterEpa != null ? fmt(r.shooterEpa, 0) : '<span class="na">—</span>'}</td>
+      <td class="num">${r.pnpEpa != null ? fmt(r.pnpEpa, 0) : '<span class="na">—</span>'}</td>
+      ${YEARS.map((y) => `<td class="num yr">${metricCell(r.years[y] || {}, state.ui.metric)}</td>`).join('')}
+      <td class="c-sp"><div class="trend-cell">${spark(r)}${trendText(r)}</div></td>
+      <td class="num c-opr">${r.years[2026]?.opr != null ? fmt(r.years[2026].opr) : '<span class="na">—</span>'}</td>
+      <td class="num" title="${r.awardPts ? AWARD_CATS.map((c) => `${AWARD_LABELS[c]} ${r.awardPts[c]}`).join(' · ') : ''}">${r.awardTotal ? r.awardTotal : '<span class="na">—</span>'}</td>
+      <td class="c-pick"><button class="pick-btn ${pickCls}" data-pick="${t}">${pickLabel}</button></td>
+    </tr>`;
+  }).join('');
+  $('#tbody').innerHTML = html || `<tr><td colspan="13" class="na" style="text-align:center;padding:28px">No teams match.</td></tr>`;
+  $('#moreBtn').classList.toggle('hidden', visible.length <= state.ui.shown);
+  $('#moreBtn').textContent = `Show more (${visible.length - state.ui.shown} hidden)`;
+  if (drawerTeam != null) renderDrawer(drawerTeam);
+}
+
+/* ---------------- table interactions ---------------- */
+$('#tbody').addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-pick]');
+  if (pick) return togglePick(+pick.dataset.pick);
+  const open = e.target.closest('[data-open]');
+  if (open) return openDrawer(+open.dataset.open);
+  const rank = e.target.closest('.rank');
+  if (rank) return editRank(rank);
+});
+
+function moveTeam(team, toIndex) {
+  const l = activeList();
+  const from = l.order.indexOf(team);
+  if (from < 0) return;
+  l.order.splice(from, 1);
+  l.order.splice(Math.max(0, Math.min(toIndex, l.order.length)), 0, team);
+  touch(l);
+}
+
+function editRank(span) {
+  const l = activeList();
+  const team = +span.closest('tr').dataset.team;
+  const input = document.createElement('input');
+  input.type = 'number'; input.min = 1; input.max = l.order.length;
+  input.value = +span.dataset.rank + 1; input.className = 'rank-input';
+  span.replaceWith(input); input.focus(); input.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return; done = true;
+    if (commit) { const v = parseInt(input.value, 10); if (v >= 1) moveTeam(team, v - 1); }
+    renderList();
+  };
+  input.onkeydown = (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
+  input.onblur = () => finish(true);
+}
+
+// Pointer-based drag & drop (mouse + touch)
+let drag = null;
+$('#tbody').addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.handle'); if (!h) return;
+  e.preventDefault();
+  const row = h.closest('tr');
+  drag = { row, team: +row.dataset.team, startY: e.clientY };
+  row.classList.add('dragging');
+  h.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const rows = $$('#tbody tr').filter((r) => r !== drag.row);
+  let before = null;
+  for (const r of rows) {
+    const b = r.getBoundingClientRect();
+    if (e.clientY < b.top + b.height / 2) { before = r; break; }
+  }
+  if (before) { if (drag.row.nextSibling !== before) $('#tbody').insertBefore(drag.row, before); }
+  else if ($('#tbody').lastElementChild !== drag.row) $('#tbody').appendChild(drag.row);
+  // autoscroll
+  if (e.clientY < 70) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 50) window.scrollBy(0, 12);
+});
+const endDrag = () => {
+  if (!drag) return;
+  const l = activeList();
+  const { row, team } = drag;
+  drag = null;
+  row.classList.remove('dragging');
+  const next = row.nextElementSibling?.dataset.team;
+  const prev = row.previousElementSibling?.dataset.team;
+  const from = l.order.indexOf(team);
+  const order = l.order.filter((t) => t !== team);
+  let idx;
+  if (next != null) idx = order.indexOf(+next);
+  else if (prev != null) idx = order.indexOf(+prev) + 1;
+  else idx = from;
+  if (idx !== from) { l.order = order; l.order.splice(idx, 0, team); touch(l); }
+  renderList();
+};
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+
+// Sorting a list by a column (rewrites the list order; undo available)
+const SORTERS = {
+  team: (r) => -r.team,
+  score: (r) => r.score ?? -1,
+  shooter: (r) => r.shooterEpa ?? -1,
+  pnp: (r) => r.pnpEpa ?? -1,
+  trend: (r) => r.trend ?? -9999,
+  opr: (r) => r.years[2026].opr ?? -999,
+  awards: (r) => r.awardTotal ?? 0,
+  ...Object.fromEntries(YEARS.map((y) => [`y${y}`, (r) => {
+    const yr = r.years[y];
+    const m = state.ui.metric;
+    const v = m === 'pct' ? yr.pct : m === 'norm' ? yr.norm : m === 'opr' ? yr.opr : yr.epa;
+    return v ?? -999;
+  }])),
+};
+$('#table thead').addEventListener('click', (e) => {
+  const th = e.target.closest('th.sortable'); if (!th) return;
+  const l = activeList(); if (!l) return;
+  const key = th.dataset.sort;
+  const dir = state.ui.sort?.key === key && state.ui.sort.dir === -1 ? 1 : -1;
+  state.ui.sort = { key, dir };
+  const prev = [...l.order];
+  const f = SORTERS[key];
+  l.order = [...l.order].sort((a, b) => {
+    const ra = state.rows.get(a), rb = state.rows.get(b);
+    return ((ra ? f(ra) : -9999) - (rb ? f(rb) : -9999)) * -dir || a - b;
+  });
+  touch(l); renderList();
+  toast(`List re-ordered by ${th.textContent.trim()}`, { label: 'Undo', fn: () => { l.order = prev; state.ui.sort = null; touch(l); renderList(); } });
+});
+
+/* ---------------- team drawer ---------------- */
+let drawerTeam = null;
+function openDrawer(team) {
+  drawerTeam = team;
+  renderDrawer(team);
+  $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
+  $('#scrim').classList.remove('hidden');
+}
+function closeDrawer() {
+  drawerTeam = null;
+  $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
+  $('#scrim').classList.add('hidden');
+}
+$('#drawerClose').onclick = closeDrawer;
+$('#scrim').onclick = closeDrawer;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawerTeam != null) closeDrawer(); });
+
+function trendChart(r) {
+  const W = 400, H = 190, L = 40, R = 16, T = 22, B = 26;
+  const vals = YEARS.map((y) => r.years[y].norm).filter((v) => v != null);
+  let lo = Math.min(1300, ...vals), hi = Math.max(1900, ...vals);
+  lo = Math.floor(lo / 100) * 100; hi = Math.ceil(hi / 100) * 100;
+  const X = (i) => L + (i * (W - L - R)) / (YEARS.length - 1);
+  const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Normalized EPA by season">`;
+  const step = (hi - lo) / 4;
+  for (let g = lo; g <= hi + 1; g += step) s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(g)}" y2="${Y(g)}"/><text class="axis" x="${L - 8}" y="${Y(g) + 4}" text-anchor="end">${Math.round(g)}</text>`;
+  YEARS.forEach((y, i) => { s += `<text class="axis" x="${X(i)}" y="${H - 6}" text-anchor="middle">${y}</text>`; });
+  const pts = YEARS.map((y, i) => [i, r.years[y].norm, y]).filter((p) => p[1] != null);
+  if (pts.length > 1) s += `<path class="line" d="${pts.map((p, k) => `${k ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`).join(' ')}"/>`;
+  for (const [i, v, y] of pts) {
+    s += `<circle class="pt-${GAME_TYPES[y]}" cx="${X(i)}" cy="${Y(v)}" r="5"/>`;
+    s += `<text class="lbl" x="${X(i)}" y="${Y(v) - 10}" text-anchor="middle">${Math.round(v)}</text>`;
+  }
+  YEARS.forEach((y, i) => {
+    const yr = r.years[y];
+    const tip = yr.norm != null ? `${y} ${GAME_NAMES[y]} · norm EPA ${Math.round(yr.norm)} · ${fmt(yr.epa)} pts · top ${Math.max(1, Math.round((1 - yr.pct) * 100))}%` : `${y} · did not compete`;
+    s += `<rect class="hit" x="${X(i) - 30}" y="${T - 10}" width="60" height="${H - T - B + 20}" data-tip="${esc(tip)}"/>`;
+  });
+  return s + '</svg><div class="tip" id="chartTip"></div>';
+}
+
+function renderDrawer(team) {
+  const r = state.rows.get(team) || scoreTeams([team], state.data, state.scoring, state.awards)[0];
+  const l = activeList();
+  $('#dTeam').textContent = `${team} · ${r.name}`;
+  const loc = [r.state, r.country].filter(Boolean).join(', ');
+  $('#dSub').textContent = [loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
+  const comp = (k, label) => !state.scoring.weights[k] && (k === 'trend' || k === 'opr') ? '' : `<div class="comp-bar"><span>${label}</span><span class="track"><i style="width:${r.comps[k] ?? 0}%"></i></span><b>${r.comps[k] == null ? '—' : fmt(r.comps[k], 0)}</b></div>`;
+  const delta = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
+  const ap = r.awardPts || {};
+  const rank = l ? l.order.indexOf(team) + 1 : null;
+  $('#dBody').innerHTML = `
+    <div class="stat-grid">
+      <div class="stat"><div class="k">Desirability</div><div class="v">${r.score == null ? '—' : fmt(r.score)}</div></div>
+      <div class="stat"><div class="k"><span class="gt shooter"></span>Shooter EPA</div><div class="v">${fmt(r.shooterEpa, 0)}</div></div>
+      <div class="stat"><div class="k"><span class="gt pnp"></span>Pick/place EPA</div><div class="v">${fmt(r.pnpEpa, 0)}</div></div>
+      <div class="stat"><div class="k">List rank</div><div class="v">${rank || '—'}</div></div>
+      <div class="stat"><div class="k">Trend (${r.trendLabel})</div><div class="v">${r.trend == null ? '—' : (r.trend > 0 ? '+' : '') + r.trend.toFixed(1)}<span class="hint">/yr</span></div></div>
+      <div class="stat"><div class="k">EPA Δ first→last</div><div class="v">${delta(r.trendDelta)}</div></div>
+    </div>
+    <div><h3>Normalized EPA trend</h3><div class="chart" id="chartWrap">${trendChart(r)}</div>
+      <div class="legend" style="padding:6px 0 0"><span><span class="gt shooter"></span>Shooter season</span><span><span class="gt pnp"></span>Pick &amp; place season</span></div></div>
+    <div><h3>Score breakdown <span class="hint">(0–100 within this pool)</span></h3><div class="comp-bars">${comp('shooter', 'Shooter')}${comp('pnp', 'P&amp;P')}${comp('awards', 'Awards')}${comp('trend', 'Trend')}${comp('opr', 'OPR')}</div></div>
+    <div><h3>By season</h3>
+      <table class="mini-table"><thead><tr><th>Season</th><th>Norm</th><th>EPA</th><th>Pct</th><th>Auto</th><th>Tele</th><th>End</th><th>Win%</th><th>Max OPR</th></tr></thead><tbody>
+      ${YEARS.map((y) => { const yr = r.years[y]; return `<tr><td><span class="gt ${GAME_TYPES[y]}"></span>${y}</td><td>${yr.norm != null ? Math.round(yr.norm) : '—'}</td><td>${fmt(yr.epa)}</td><td>${yr.pct != null ? Math.round(yr.pct * 100) : '—'}</td><td>${fmt(yr.auto)}</td><td>${fmt(yr.teleop)}</td><td>${fmt(yr.endgame)}</td><td>${yr.winrate != null ? Math.round(yr.winrate * 100) : '—'}</td><td>${fmt(yr.opr)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+    <div><h3>Awards <span class="hint">${r.awardTotal} pts · Impact ${ap.impact ?? 0} · EI ${ap.ei ?? 0} · Tech ${ap.tech ?? 0} · Culture ${ap.culture ?? 0}</span></h3>${r.awardList.length ? `<ul class="award-list">${r.awardList.slice().reverse().map((a) => `<li><span>${a.year} · ${esc(a.name)} <span class="hint">${esc(a.event)}</span></span><span class="pts">${a.pts ? '+' + a.pts : ''}</span></li>`).join('')}</ul>` : `<p class="hint">${hasTba(state.data) ? 'No awards 2023–2026.' : 'Load OPR & awards from TBA to see awards.'}</p>`}</div>
+    <div><h3>Notes</h3><textarea id="teamNote" rows="5" placeholder="Scouting notes for ${team} (saved across all lists)">${esc(state.notes[team] || '')}</textarea></div>
+    <div class="row-gap"><a class="ghost sm" href="https://www.statbotics.io/team/${team}" target="_blank" rel="noopener">Statbotics ↗</a><a class="ghost sm" href="https://www.thebluealliance.com/team/${team}" target="_blank" rel="noopener">TBA ↗</a></div>`;
+  $('#teamNote').oninput = (e) => {
+    const v = e.target.value;
+    if (v.trim()) state.notes[team] = v; else delete state.notes[team];
+    save(K.notes, state.notes);
+    const flag = $(`#tbody tr[data-team="${team}"] .team-num`);
+    if (flag) flag.innerHTML = `${team}${state.notes[team] ? '<span class="note-flag" title="Has notes"></span>' : ''}`;
+  };
+  const wrap = $('#chartWrap'), tip = $('#chartTip');
+  wrap.addEventListener('pointermove', (e) => {
+    const h = e.target.closest('[data-tip]');
+    if (!h) return tip.classList.remove('show');
+    const b = wrap.getBoundingClientRect();
+    tip.textContent = h.dataset.tip; tip.style.left = `${e.clientX - b.left}px`; tip.style.top = `${e.clientY - b.top}px`;
+    tip.classList.add('show');
+  });
+  wrap.addEventListener('pointerleave', () => tip.classList.remove('show'));
+}
+
+/* ---------------- boot ---------------- */
+applyTheme();
+renderGenerator();
+syncCopyOpts();
+renderSavedLists();
+renderList();
+initData();
