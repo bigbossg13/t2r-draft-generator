@@ -8,7 +8,7 @@
 //   Trend           = least-squares slope of normalized EPA per season (|slope| < 0.5 → flat)
 //
 // Extras (off by default so the result matches AutoRank): EPA trend and OPR can be weighted in too.
-import { YEARS, GAME_TYPES } from './api.js';
+import { YEARS, GAME_TYPES } from './api.js?v=__BUILD__';
 
 export const DEFAULT_SCORING = {
   weights: { shooter: 50, pnp: 25, awards: 25, trend: 0, opr: 0 },

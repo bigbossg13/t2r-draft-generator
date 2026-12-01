@@ -1,7 +1,6 @@
-import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, validateTbaKey } from './api.js';
-import { REGIONS, REGION_YEAR } from './regions.js';
-import { fetchRegionRosters } from './api.js';
-import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js';
+import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchRegionRosters, validateTbaKey } from './api.js?v=__BUILD__';
+import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
+import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
 /* ---------------- storage ---------------- */
 const K = {
@@ -374,6 +373,12 @@ async function resolvePool() {
   }
   const key = $('#eventKey').value.trim().toLowerCase();
   if (!key) throw new Error('Enter an event key, e.g. 2026cc.');
+  // District keys (e.g. 2026fim, as used by AutoRank --district) work here too.
+  const dm = key.match(/^(\d{4})([a-z]+)$/);
+  if (dm && YEARS.includes(+dm[1])) {
+    const teams = districtTeams(dm[2], +dm[1]);
+    if (teams.length) return { teams, label: key, pool: { type: 'district', value: key } };
+  }
   const teams = await fetchEventTeams(key, state.settings.tbaKey);
   return { teams, label: key, pool: { type: 'event', value: key } };
 }

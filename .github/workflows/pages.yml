@@ -31,6 +31,8 @@ jobs:
         env:
           TBA_KEY: ${{ secrets.TBA_KEY }}
         run: node scripts/build-data.mjs || echo "Snapshot failed — site will fetch live data instead."
+      - name: Stamp asset URLs so browsers fetch fresh files after each deploy
+        run: sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" index.html js/*.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
