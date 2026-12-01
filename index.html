@@ -58,6 +58,7 @@
           <span>Team pool</span>
           <select id="poolType">
             <option value="event">Event roster (event key)</option>
+            <option value="district">FRC district</option>
             <option value="paste">Paste team numbers</option>
             <option value="all">All teams active in 2026</option>
           </select>
@@ -66,6 +67,13 @@
           <span>Event key <em class="hint">e.g. 2026cc, 2026casj</em></span>
           <input id="eventKey" placeholder="2026cc" autocomplete="off" />
         </label>
+        <div class="field hidden" id="districtField">
+          <span>District <em class="hint">teams that competed in it that season</em></span>
+          <div class="district-row">
+            <select id="districtSel" aria-label="District"></select>
+            <select id="districtYear" aria-label="Season"></select>
+          </div>
+        </div>
         <label class="field hidden" id="pasteField">
           <span>Team numbers <em class="hint">any separator</em></span>
           <textarea id="pasteTeams" rows="3" placeholder="254, 1678, 1323 …"></textarea>

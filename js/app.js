@@ -1,4 +1,4 @@
-import { YEARS, GAME_TYPES, GAME_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, validateTbaKey } from './api.js';
+import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, validateTbaKey } from './api.js';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js';
 
 /* ---------------- storage ---------------- */
@@ -101,6 +101,7 @@ async function initData() {
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
   if (!Object.keys(d.epa[2026]).length || stale) await refreshEpa(!Object.keys(d.epa[2026]).length);
   refreshStatus();
+  renderDistricts();
   recompute();
 }
 
@@ -128,6 +129,7 @@ async function refreshEpa(loud = true) {
     state.busy = false;
     refreshStatus();
     renderDataSummary();
+    renderDistricts();
     recompute();
   }
 }
@@ -231,9 +233,34 @@ function renderGenerator() {
   $$('#weightSliders input').forEach(setFill);
 }
 
+// District of a team in a given season (falls back to latest-known district for older cached data).
+const teamDistrict = (team, year) => state.data.epa[year]?.[team]?.[9] ?? (year === YEARS.at(-1) ? state.data.info[team]?.[3] : null) ?? null;
+
+function districtTeams(code, year) {
+  return Object.entries(state.data.epa[year] || {})
+    .filter(([t, v]) => v[7] > 0 && teamDistrict(t, year) === code)
+    .map(([t]) => +t).sort((a, b) => a - b);
+}
+
+function renderDistricts() {
+  const year = +(state.ui.districtYear || YEARS.at(-1));
+  $('#districtYear').innerHTML = [...YEARS].reverse().map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
+  const counts = {};
+  for (const t of Object.keys(state.data.epa[year] || {})) {
+    const d = teamDistrict(t, year);
+    if (d && state.data.epa[year][t][7] > 0) counts[d] = (counts[d] || 0) + 1;
+  }
+  const codes = Object.keys(counts).sort((a, b) => (DISTRICT_NAMES[a] || a).localeCompare(DISTRICT_NAMES[b] || b));
+  const sel = state.ui.district && counts[state.ui.district] ? state.ui.district : codes[0];
+  $('#districtSel').innerHTML = codes.length
+    ? codes.map((c) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${esc(DISTRICT_NAMES[c] || c.toUpperCase())} (${c.toUpperCase()}) · ${counts[c]}</option>`).join('')
+    : '<option value="">Loading EPA data…</option>';
+}
+
 function syncPoolFields() {
   const t = $('#poolType').value;
   $('#eventField').classList.toggle('hidden', t !== 'event');
+  $('#districtField').classList.toggle('hidden', t !== 'district');
   $('#pasteField').classList.toggle('hidden', t !== 'paste');
 }
 
@@ -246,6 +273,8 @@ function scoringChanged() {
 
 $('#poolType').onchange = () => { state.ui.poolType = $('#poolType').value; save(K.ui, state.ui); syncPoolFields(); };
 $('#eventKey').oninput = () => { state.ui.eventKey = $('#eventKey').value; save(K.ui, state.ui); };
+$('#districtSel').onchange = (e) => { state.ui.district = e.target.value; save(K.ui, state.ui); };
+$('#districtYear').onchange = (e) => { state.ui.districtYear = +e.target.value; save(K.ui, state.ui); renderDistricts(); };
 $('#pasteTeams').oninput = () => { state.ui.pasteTeams = $('#pasteTeams').value; save(K.ui, state.ui); };
 $('#presets').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -270,6 +299,14 @@ async function resolvePool() {
     const teams = Object.entries(state.data.epa[2026] || {}).filter(([, v]) => v[7] > 0).map(([k]) => +k);
     if (!teams.length) throw new Error('EPA data is not loaded yet.');
     return { teams, label: 'All 2026 teams', pool: { type: 'all' } };
+  }
+  if (t === 'district') {
+    const code = $('#districtSel').value;
+    const year = +$('#districtYear').value;
+    if (!code) throw new Error('EPA data is still loading.');
+    const teams = districtTeams(code, year);
+    if (!teams.length) throw new Error(`No ${code.toUpperCase()} teams found for ${year}.`);
+    return { teams, label: `${year}${code}`, pool: { type: 'district', value: `${year}${code}` } };
   }
   if (t === 'paste') {
     const teams = [...new Set(($('#pasteTeams').value.match(/\d{1,5}/g) || []).map(Number))];
@@ -496,7 +533,7 @@ function recompute() {
 function renderListMeta() {
   const l = activeList(); if (!l) return;
   const picked = l.order.filter((t) => isGone(l, t)).length;
-  const poolLabel = l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
+  const poolLabel = l.pool?.type === 'district' ? `District ${l.pool.value}` : l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
   $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} off the board · ${l.order.length - picked} available`;
 }
 

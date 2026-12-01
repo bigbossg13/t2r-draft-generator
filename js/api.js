@@ -9,6 +9,11 @@ export const GAME_TYPES = {
   2026: 'shooter', // Rebuilt
 };
 export const GAME_NAMES = { 2023: 'Charged Up', 2024: 'Crescendo', 2025: 'Reefscape', 2026: 'Rebuilt' };
+export const DISTRICT_NAMES = {
+  ca: 'California', chs: 'Chesapeake', fch: 'Chesapeake', fim: 'Michigan', fin: 'Indiana', fit: 'Texas',
+  fma: 'Mid-Atlantic', fnc: 'North Carolina', fsc: 'South Carolina', isr: 'Israel', ne: 'New England',
+  ont: 'Ontario', pch: 'Peachtree', pnw: 'Pacific Northwest', win: 'Wisconsin',
+};
 
 const SB = 'https://api.statbotics.io/v3';
 const TBA = 'https://www.thebluealliance.com/api/v3';
@@ -54,7 +59,7 @@ const r2 = (x) => (x == null || Number.isNaN(x) ? null : Math.round(x * 100) / 1
 /**
  * EPA for every team in a season.
  * Returns { info: {team: [name, state, country, district, rookieYear]},
- *           epa:  {team: [total, norm, percentile(0-1), auto, teleop, endgame, winrate, matches, rank]} }
+ *           epa:  {team: [total, norm, percentile(0-1), auto, teleop, endgame, winrate, matches, rank, district]} }
  */
 export async function fetchStatboticsYear(year, onProgress) {
   const info = {}, epa = {};
@@ -69,7 +74,7 @@ export async function fetchStatboticsYear(year, onProgress) {
       epa[t.team] = [
         r2(e.total_points), r2(e.norm), r2(rank.percentile),
         r2(b.auto_points), r2(b.teleop_points), r2(b.endgame_points),
-        r2(t.record?.winrate), t.record?.count ?? 0, rank.rank ?? null,
+        r2(t.record?.winrate), t.record?.count ?? 0, rank.rank ?? null, t.district || null,
       ];
     }
     onProgress?.(Object.keys(epa).length);
