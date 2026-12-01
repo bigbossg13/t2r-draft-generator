@@ -1,4 +1,4 @@
-import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchRegionRosters, validateTbaKey } from './api.js?v=__BUILD__';
+import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchRegionRosters, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
 import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
@@ -26,7 +26,7 @@ const state = {
 };
 
 function emptyData() {
-  const d = { info: {}, epa: {}, opr: {}, awards: {}, regions: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
+  const d = { info: {}, epa: {}, opr: {}, awards: {}, regions: null, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
   for (const y of YEARS) { d.epa[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
   return d;
 }
@@ -98,7 +98,7 @@ async function initData() {
   const tbaSrc = pick(cached, snap, 'tbaAt');
   if (tbaSrc) { for (const y of YEARS) { d.opr[y] = tbaSrc.opr?.[y] || {}; d.awards[y] = tbaSrc.awards?.[y] || {}; } d.meta.tbaAt = tbaSrc.meta.tbaAt; d.meta.tbaYears = tbaSrc.meta.tbaYears || []; }
   const regSrc = pick(cached, snap, 'regionsAt');
-  if (regSrc?.regions) { d.regions = regSrc.regions; d.meta.regionsAt = regSrc.meta.regionsAt; }
+  if (regSrc?.regions) { d.regions = regSrc.regions; d.districts = regSrc.districts || null; d.meta.regionsAt = regSrc.meta.regionsAt; }
   state.data = d;
 
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
@@ -154,6 +154,7 @@ async function loadTba() {
     state.data.meta.tbaYears = [...YEARS];
     progress(0.99, `TBA ${REGION_YEAR} region rosters…`);
     state.data.regions = await fetchRegionRosters(REGION_YEAR, REGIONS, key);
+    state.data.districts = await fetchDistrictRosters(REGION_YEAR, key);
     state.data.meta.regionsAt = new Date().toISOString();
     delete state.data._oprPct;
     persistData();
@@ -245,6 +246,7 @@ function renderGenerator() {
 const teamDistrict = (team, year) => state.data.epa[year]?.[team]?.[9] ?? (year === YEARS.at(-1) ? state.data.info[team]?.[3] : null) ?? null;
 
 function districtTeams(code, year) {
+  if (year === REGION_YEAR) return [...(state.data.districts?.[code]?.teams || [])];
   return Object.entries(state.data.epa[year] || {})
     .filter(([t, v]) => v[7] > 0 && teamDistrict(t, year) === code)
     .map(([t]) => +t).sort((a, b) => a - b);
@@ -286,18 +288,20 @@ function renderRegionHint() {
 }
 
 function renderDistricts() {
-  const year = +(state.ui.districtYear || YEARS.at(-1));
-  $('#districtYear').innerHTML = [...YEARS].reverse().map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
+  const year = +(state.ui.districtYear || REGION_YEAR);
+  $('#districtYear').innerHTML = [REGION_YEAR, ...YEARS].sort((a, b) => b - a).map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
   const counts = {};
-  for (const t of Object.keys(state.data.epa[year] || {})) {
+  if (year === REGION_YEAR) for (const [c, d] of Object.entries(state.data.districts || {})) { if (d.teams.length) counts[c] = d.teams.length; }
+  else for (const t of Object.keys(state.data.epa[year] || {})) {
     const d = teamDistrict(t, year);
     if (d && state.data.epa[year][t][7] > 0 && !SKIP_DISTRICTS[year]?.includes(d)) counts[d] = (counts[d] || 0) + 1;
   }
-  const codes = Object.keys(counts).sort((a, b) => (DISTRICT_NAMES[a] || a).localeCompare(DISTRICT_NAMES[b] || b));
+  const dname = (c) => DISTRICT_NAMES[c] || state.data.districts?.[c]?.name || c.toUpperCase();
+  const codes = Object.keys(counts).sort((a, b) => dname(a).localeCompare(dname(b)));
   const sel = state.ui.district && counts[state.ui.district] ? state.ui.district : codes[0];
   $('#districtSel').innerHTML = codes.length
-    ? codes.map((c) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${esc(DISTRICT_NAMES[c] || c.toUpperCase())} (${c.toUpperCase()}) · ${counts[c]}</option>`).join('')
-    : '<option value="">Loading EPA data…</option>';
+    ? codes.map((c) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${esc(dname(c))} (${c.toUpperCase()}) · ${counts[c]}</option>`).join('')
+    : `<option value="">${year === REGION_YEAR ? (state.settings.tbaKey ? 'Generate to fetch from TBA' : 'No 2027 rosters loaded yet') : 'Loading EPA data…'}</option>`;
 }
 
 function syncPoolFields() {
@@ -359,9 +363,16 @@ async function resolvePool() {
     return { teams, label: `${region} ${REGION_YEAR}`, pool: { type: 'region', value: region } };
   }
   if (t === 'district') {
-    const code = $('#districtSel').value;
+    let code = $('#districtSel').value;
     const year = +$('#districtYear').value;
-    if (!code) throw new Error('EPA data is still loading.');
+    if (year === REGION_YEAR && !state.data.districts && state.settings.tbaKey) {
+      $('#genMsg').textContent = `Fetching ${REGION_YEAR} district rosters from TBA…`;
+      state.data.districts = await fetchDistrictRosters(REGION_YEAR, state.settings.tbaKey);
+      state.data.meta.regionsAt ||= new Date().toISOString();
+      persistData(); renderDistricts(); code = $('#districtSel').value;
+      $('#genMsg').textContent = '';
+    }
+    if (!code) throw new Error(year === REGION_YEAR ? `No ${REGION_YEAR} district rosters loaded yet.` : 'EPA data is still loading.');
     const teams = districtTeams(code, year);
     if (!teams.length) throw new Error(`No ${code.toUpperCase()} teams found for ${year}.`);
     return { teams, label: `${year}${code}`, pool: { type: 'district', value: `${year}${code}` } };
@@ -375,7 +386,7 @@ async function resolvePool() {
   if (!key) throw new Error('Enter an event key, e.g. 2026cc.');
   // District keys (e.g. 2026fim, as used by AutoRank --district) work here too.
   const dm = key.match(/^(\d{4})([a-z]+)$/);
-  if (dm && YEARS.includes(+dm[1])) {
+  if (dm && (YEARS.includes(+dm[1]) || +dm[1] === REGION_YEAR)) {
     const teams = districtTeams(dm[2], +dm[1]);
     if (teams.length) return { teams, label: key, pool: { type: 'district', value: key } };
   }

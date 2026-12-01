@@ -145,6 +145,18 @@ export async function fetchRegionRosters(year, regions, key, onProgress) {
   return out;
 }
 
+/** All districts for a season with their rosters: { [code]: { name, teams: [numbers] } }. */
+export async function fetchDistrictRosters(year, key, onProgress) {
+  const h = { 'X-TBA-Auth-Key': key };
+  const list = (await getJSON(`${TBA}/districts/${year}`, h)) || [];
+  const out = {};
+  await pool(list, 6, async (d) => {
+    const keys = await getJSON(`${TBA}/district/${d.key}/teams/keys`, h).catch((e) => { if (e.fatal) throw e; return null; });
+    out[d.abbreviation] = { name: d.display_name, teams: (keys || []).map((k) => Number(k.replace('frc', ''))).sort((a, b) => a - b) };
+  }, (dn, n) => onProgress?.(dn, n));
+  return out;
+}
+
 export async function validateTbaKey(key) {
   const s = await getJSON(`${TBA}/status`, { 'X-TBA-Auth-Key': key }, 1);
   return !!s;
