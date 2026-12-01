@@ -593,13 +593,13 @@ $('#importFile').onchange = async (e) => {
 };
 $('#exportCsvBtn').onclick = () => {
   const l = activeList(); if (!l) return;
-  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `events_${REGION_YEAR}`, 'picks', 'notes'];
+  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'award_pts_avg', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `events_${REGION_YEAR}`, 'picks', 'notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const f = (v, d = 2) => (v == null ? '' : Number(v).toFixed(d));
   const lines = l.order.map((t, i) => {
     const r = state.rows.get(t);
     return [i + 1, t, r?.name, f(r?.score), f(r?.shooterEpa, 1), f(r?.pnpEpa, 1), ...YEARS.map((y) => r?.years[y].norm ?? ''),
-      r?.awardPts.impact, r?.awardPts.ei, r?.awardPts.tech, r?.awardPts.culture, r?.awardTotal,
+      r?.awardPts.impact, r?.awardPts.ei, r?.awardPts.tech, r?.awardPts.culture, r?.awardTotal, f(r?.awardAvg, 2),
       f(r?.trend, 2), r?.trendLabel, f(r?.trendDelta, 1), r?.years[2026].opr, teamRegionEvents(t).map((e) => e.code).join(' '), pickCount(l, t), state.notes[t] || ''].map(q).join(',');
   });
   download(`${l.name.replace(/[^\w-]+/g, '_')}.csv`, [head.join(','), ...lines].join('\n'), 'text/csv');
@@ -679,7 +679,7 @@ function renderList() {
 
   const max = maxPicks(l);
   const html = visible.slice(0, state.ui.shown).map(([t, i]) => {
-    const r = state.rows.get(t) || { team: t, name: '—', years: Object.fromEntries(YEARS.map((y) => [y, {}])), comps: {}, awardPts: null, awardTotal: 0 };
+    const r = state.rows.get(t) || { team: t, name: '—', years: Object.fromEntries(YEARS.map((y) => [y, {}])), comps: {}, awardPts: null, awardTotal: 0, awardAvg: 0 };
     const c = pickCount(l, t);
     const cls = c >= max ? 'picked' : c > 0 ? 'half' : '';
     const pickLabel = c === 0 ? 'Pick' : max === 2 ? `${c} of 2` : 'Picked';
@@ -693,7 +693,7 @@ function renderList() {
       ${YEARS.map((y) => `<td class="num yr">${metricCell(r.years[y] || {}, state.ui.metric)}</td>`).join('')}
       <td class="c-sp"><div class="trend-cell">${spark(r)}${trendText(r)}</div></td>
       <td class="num c-opr">${r.years[2026]?.opr != null ? fmt(r.years[2026].opr) : '<span class="na">—</span>'}</td>
-      <td class="num" title="${r.awardPts ? AWARD_CATS.map((c) => `${AWARD_LABELS[c]} ${r.awardPts[c]}`).join(' · ') : ''}">${r.awardTotal ? r.awardTotal : '<span class="na">—</span>'}</td>
+      <td class="num" title="${r.awardPts ? `${r.awardTotal} total ÷ 4 seasons · ` + AWARD_CATS.map((c) => `${AWARD_LABELS[c]} ${r.awardPts[c]}`).join(' · ') : ''}">${r.awardTotal ? fmt(r.awardAvg) : '<span class="na">—</span>'}</td>
       <td class="c-pick"><button class="pick-btn ${pickCls}" data-pick="${t}">${pickLabel}</button></td>
     </tr>`;
   }).join('');
@@ -790,7 +790,7 @@ const SORTERS = {
   pnp: (r) => r.pnpEpa ?? -1,
   trend: (r) => r.trend ?? -9999,
   opr: (r) => r.years[2026].opr ?? -999,
-  awards: (r) => r.awardTotal ?? 0,
+  awards: (r) => r.awardAvg ?? 0,
   ...Object.fromEntries(YEARS.map((y) => [`y${y}`, (r) => {
     const yr = r.years[y];
     const m = state.ui.metric;
@@ -883,7 +883,7 @@ function renderDrawer(team) {
       <table class="mini-table"><thead><tr><th>Season</th><th>Norm</th><th>EPA</th><th>Pct</th><th>Auto</th><th>Tele</th><th>End</th><th>Win%</th><th>Max OPR</th></tr></thead><tbody>
       ${YEARS.map((y) => { const yr = r.years[y]; return `<tr><td><span class="gt ${GAME_TYPES[y]}"></span>${y}</td><td>${yr.norm != null ? Math.round(yr.norm) : '—'}</td><td>${fmt(yr.epa)}</td><td>${yr.pct != null ? Math.round(yr.pct * 100) : '—'}</td><td>${fmt(yr.auto)}</td><td>${fmt(yr.teleop)}</td><td>${fmt(yr.endgame)}</td><td>${yr.winrate != null ? Math.round(yr.winrate * 100) : '—'}</td><td>${fmt(yr.opr)}</td></tr>`; }).join('')}
       </tbody></table></div>
-    <div><h3>Awards <span class="hint">${r.awardTotal} pts · Impact ${ap.impact ?? 0} · EI ${ap.ei ?? 0} · Tech ${ap.tech ?? 0} · Culture ${ap.culture ?? 0}</span></h3>${r.awardList.length ? `<ul class="award-list">${r.awardList.slice().reverse().map((a) => `<li><span>${a.year} · ${esc(a.name)} <span class="hint">${esc(a.event)}</span></span><span class="pts">${a.pts ? '+' + a.pts : ''}</span></li>`).join('')}</ul>` : `<p class="hint">${hasTba(state.data) ? 'No awards 2023–2026.' : 'Load OPR & awards from TBA to see awards.'}</p>`}</div>
+    <div><h3>Awards <span class="hint">${fmt(r.awardAvg)} pts/season avg · ${r.awardTotal} total · Impact ${ap.impact ?? 0} · EI ${ap.ei ?? 0} · Tech ${ap.tech ?? 0} · Culture ${ap.culture ?? 0}</span></h3>${r.awardList.length ? `<ul class="award-list">${r.awardList.slice().reverse().map((a) => `<li><span>${a.year} · ${esc(a.name)} <span class="hint">${esc(a.event)}</span></span><span class="pts">${a.pts ? '+' + a.pts : ''}</span></li>`).join('')}</ul>` : `<p class="hint">${hasTba(state.data) ? 'No awards 2023–2026.' : 'Load OPR & awards from TBA to see awards.'}</p>`}</div>
     <div><h3>Notes</h3><textarea id="teamNote" rows="5" placeholder="Scouting notes for ${team} (saved across all lists)">${esc(state.notes[team] || '')}</textarea></div>
     <div class="row-gap"><a class="ghost sm" href="https://www.statbotics.io/team/${team}" target="_blank" rel="noopener">Statbotics ↗</a><a class="ghost sm" href="https://www.thebluealliance.com/team/${team}" target="_blank" rel="noopener">TBA ↗</a></div>`;
   $('#teamNote').oninput = (e) => {

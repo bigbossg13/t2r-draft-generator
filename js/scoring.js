@@ -2,7 +2,8 @@
 //
 //   Shooter EPA     = mean Statbotics normalized EPA over even seasons (2024, 2026)
 //   Pick/place EPA  = mean normalized EPA over odd seasons (2023, 2025)
-//   Awards          = Impact 60 · Engineering Inspiration 45 · Technical 20 · Culture 5 (summed over 2023–2026)
+//   Awards          = Impact 60 · Engineering Inspiration 45 · Technical 20 · Culture 5, summed over 2023–2026
+//                     and shown as the per-season average (total ÷ 4). Scaling doesn't change the min-max score.
 //   Desirability    = 0.50·norm(shooter) + 0.25·norm(pick/place) + 0.25·norm(awards)
 //                     where norm() is min-max scaling to 0–100 inside the team pool.
 //   Trend           = least-squares slope of normalized EPA per season (|slope| < 0.5 → flat)
@@ -134,6 +135,7 @@ export function scoreTeams(teams, data, scoring, awardsCfg) {
       team: Number(team),
       name: info[0] || '—', state: info[1] || '', country: info[2] || '', district: info[3] || '', rookie: info[4] || null,
       years, awardList, awardPts, awardTotal,
+      awardAvg: awardTotal / YEARS.length, // average award points per season (2023–2026)
       shooterEpa: mean(even), pnpEpa: mean(odd),
       trend: sl, trendLabel: trendLabel(sl, s.trendThreshold),
       trendDelta: series.length > 1 ? series.at(-1)[1] - series[0][1] : null,
@@ -145,7 +147,7 @@ export function scoreTeams(teams, data, scoring, awardsCfg) {
   const norms = {
     shooter: minMax(rows.map((r) => r.shooterEpa)),
     pnp: minMax(rows.map((r) => r.pnpEpa)),
-    awards: minMax(rows.map((r) => (tba ? r.awardTotal : null))),
+    awards: minMax(rows.map((r) => (tba ? r.awardAvg : null))),
     trend: minMax(rows.map((r) => r.trend)),
     opr: minMax(rows.map((r) => r.oprScore)),
   };
