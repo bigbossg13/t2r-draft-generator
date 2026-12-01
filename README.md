@@ -1,5 +1,7 @@
 # T2R Draft Generator
 
+**Live site:** https://bigbossg13.github.io/t2r-draft-generator/
+
 Offseason Fantasy FIRST picklist generator for Tractor2Robotics. Static site, made for GitHub Pages. There's no build step.
 
 ## What it does
