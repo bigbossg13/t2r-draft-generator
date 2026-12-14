@@ -27,12 +27,19 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - name: Get the currently deployed data (fallback if an API is down)
+        run: |
+          curl -sfL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/snapshot.json" -o "$RUNNER_TEMP/prev.json" \
+            && python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$RUNNER_TEMP/prev.json" \
+            || cp data/seed-snapshot.json "$RUNNER_TEMP/prev.json"
       - name: Build data snapshot
         env:
           TBA_KEY: ${{ secrets.TBA_KEY }}
-        run: node scripts/build-data.mjs || echo "Snapshot failed — site will fetch live data instead."
+        run: node scripts/build-data.mjs "$RUNNER_TEMP/prev.json" || cp "$RUNNER_TEMP/prev.json" data/snapshot.json
       - name: Stamp asset URLs so browsers fetch fresh files after each deploy
-        run: sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" index.html js/*.js
+        run: |
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" index.html js/*.js
+          rm -f data/seed-snapshot.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

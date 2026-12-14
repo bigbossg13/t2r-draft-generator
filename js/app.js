@@ -129,7 +129,8 @@ async function refreshEpa(loud = true) {
     if (loud) toast('EPA data loaded from Statbotics');
   } catch (e) {
     console.error(e);
-    toast('Could not reach Statbotics: ' + e.message);
+    // Background refreshes fail quietly — the site keeps using the data it already has.
+    if (loud || !Object.keys(state.data.epa[2026] || {}).length) toast('Could not reach Statbotics: ' + e.message);
   } finally {
     state.busy = false;
     refreshStatus();

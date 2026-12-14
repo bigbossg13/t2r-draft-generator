@@ -21,7 +21,7 @@ const TBA = 'https://www.thebluealliance.com/api/v3';
 // Event types we count for OPR (skip offseason 99 and preseason 100).
 const OFFICIAL_EVENT_TYPES = new Set([0, 1, 2, 3, 4, 5, 6]);
 
-async function getJSON(url, headers = {}, tries = 3) {
+async function getJSON(url, headers = {}, tries = 4) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
     try {
@@ -33,7 +33,7 @@ async function getJSON(url, headers = {}, tries = 3) {
     } catch (e) {
       lastErr = e;
       if (e.fatal) throw e;
-      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      await new Promise((r) => setTimeout(r, 750 * (i + 1)));
     }
   }
   throw lastErr;

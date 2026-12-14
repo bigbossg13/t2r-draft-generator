@@ -1,37 +1,73 @@
 // Builds data/snapshot.json so the site loads instantly without anyone needing a TBA key.
-// Usage: TBA_KEY=xxxx node scripts/build-data.mjs   (TBA part is skipped if TBA_KEY is unset)
-import { writeFile, mkdir } from 'node:fs/promises';
+// Usage: TBA_KEY=xxxx node scripts/build-data.mjs [previous-snapshot.json]
+// If a source (Statbotics, TBA) is down, that part is copied from the previous snapshot instead,
+// so a bad day for an API never ships a site without data.
+import { writeFile, mkdir, readFile } from 'node:fs/promises';
 import { YEARS, fetchStatboticsYear, fetchTbaYear, fetchDistrictRosters } from '../js/api.js';
 import { REGION_YEAR } from '../js/regions.js';
 
-const out = { info: {}, epa: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
-for (const y of YEARS) {
-  process.stdout.write(`Statbotics ${y}… `);
-  const { info, epa } = await fetchStatboticsYear(y);
-  Object.assign(out.info, info);
-  out.epa[y] = epa;
-  console.log(Object.keys(epa).length, 'teams');
+let prev = null;
+if (process.argv[2]) {
+  try { prev = JSON.parse(await readFile(process.argv[2], 'utf8')); console.log('Previous snapshot:', JSON.stringify(prev.meta)); }
+  catch (e) { console.log('No usable previous snapshot:', e.message); }
 }
-out.meta.epaAt = new Date().toISOString();
+const keep = (what, fields, metaFields) => {
+  if (!prev?.meta?.[metaFields[0]]) { console.log(`  …and no previous ${what} to fall back on.`); return; }
+  for (const f of fields) out[f] = prev[f];
+  for (const m of metaFields) out.meta[m] = prev.meta[m];
+  console.log(`  …kept previous ${what} from ${prev.meta[metaFields[0]]}.`);
+};
+
+const out = { info: {}, epa: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
+
+try {
+  const info = {}, epa = {};
+  for (const y of YEARS) {
+    process.stdout.write(`Statbotics ${y}… `);
+    const r = await fetchStatboticsYear(y);
+    Object.assign(info, r.info);
+    epa[y] = r.epa;
+    console.log(Object.keys(r.epa).length, 'teams');
+  }
+  Object.assign(out, { info, epa });
+  out.meta.epaAt = new Date().toISOString();
+} catch (e) {
+  console.log(`\nStatbotics failed: ${e.message}`);
+  keep('EPA', ['info', 'epa'], ['epaAt']);
+}
 
 const key = process.env.TBA_KEY;
 if (key) {
-  for (const y of YEARS) {
-    process.stdout.write(`TBA ${y}… `);
-    const { opr, awards } = await fetchTbaYear(y, key);
-    out.opr[y] = opr;
-    out.awards[y] = awards;
-    console.log(Object.keys(opr).length, 'OPR teams,', Object.keys(awards).length, 'award winners');
+  try {
+    const opr = {}, awards = {};
+    for (const y of YEARS) {
+      process.stdout.write(`TBA ${y}… `);
+      const r = await fetchTbaYear(y, key);
+      opr[y] = r.opr; awards[y] = r.awards;
+      console.log(Object.keys(r.opr).length, 'OPR teams,', Object.keys(r.awards).length, 'award winners');
+    }
+    Object.assign(out, { opr, awards });
+    out.meta.tbaAt = new Date().toISOString();
+    out.meta.tbaYears = [...YEARS];
+  } catch (e) {
+    console.log(`\nTBA OPR/awards failed: ${e.message}`);
+    keep('OPR & awards', ['opr', 'awards'], ['tbaAt', 'tbaYears']);
   }
-  out.meta.tbaAt = new Date().toISOString();
-  out.meta.tbaYears = [...YEARS];
-  out.districts = await fetchDistrictRosters(REGION_YEAR, key);
-  out.meta.regionsAt = new Date().toISOString();
-  for (const [c, d] of Object.entries(out.districts)) console.log(`District ${REGION_YEAR}${c} (${d.name}): ${d.teams.length} teams`);
+  try {
+    out.districts = await fetchDistrictRosters(REGION_YEAR, key);
+    out.meta.regionsAt = new Date().toISOString();
+    for (const [c, d] of Object.entries(out.districts)) console.log(`District ${REGION_YEAR}${c} (${d.name}): ${d.teams.length} teams`);
+  } catch (e) {
+    console.log(`TBA district rosters failed: ${e.message}`);
+    keep('district rosters', ['districts'], ['regionsAt']);
+  }
 } else {
-  console.log('TBA_KEY not set — skipping OPR & awards.');
+  console.log('TBA_KEY not set — keeping previous OPR, awards and district rosters if any.');
+  keep('OPR & awards', ['opr', 'awards'], ['tbaAt', 'tbaYears']);
+  keep('district rosters', ['districts'], ['regionsAt']);
 }
 
+if (!out.meta.epaAt) { console.error('No EPA data at all — not writing a snapshot.'); process.exit(1); }
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/snapshot.json', import.meta.url), JSON.stringify(out));
 console.log('Wrote data/snapshot.json');
