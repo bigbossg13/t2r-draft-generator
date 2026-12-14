@@ -1,5 +1,6 @@
-import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchRegionRosters, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
+import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
 import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
+import { REGION_ROSTERS } from './region-rosters.js?v=__BUILD__';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
 /* ---------------- storage ---------------- */
@@ -26,7 +27,7 @@ const state = {
 };
 
 function emptyData() {
-  const d = { info: {}, epa: {}, opr: {}, awards: {}, regions: null, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
+  const d = { info: {}, epa: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
   for (const y of YEARS) { d.epa[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
   return d;
 }
@@ -98,7 +99,7 @@ async function initData() {
   const tbaSrc = pick(cached, snap, 'tbaAt');
   if (tbaSrc) { for (const y of YEARS) { d.opr[y] = tbaSrc.opr?.[y] || {}; d.awards[y] = tbaSrc.awards?.[y] || {}; } d.meta.tbaAt = tbaSrc.meta.tbaAt; d.meta.tbaYears = tbaSrc.meta.tbaYears || []; }
   const regSrc = pick(cached, snap, 'regionsAt');
-  if (regSrc?.regions) { d.regions = regSrc.regions; d.districts = regSrc.districts || null; d.meta.regionsAt = regSrc.meta.regionsAt; }
+  if (regSrc?.districts) { d.districts = regSrc.districts; d.meta.regionsAt = regSrc.meta.regionsAt; }
   state.data = d;
 
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
@@ -152,8 +153,7 @@ async function loadTba() {
     }
     state.data.meta.tbaAt = new Date().toISOString();
     state.data.meta.tbaYears = [...YEARS];
-    progress(0.99, `TBA ${REGION_YEAR} region rosters…`);
-    state.data.regions = await fetchRegionRosters(REGION_YEAR, REGIONS, key);
+    progress(0.99, `TBA ${REGION_YEAR} district rosters…`);
     state.data.districts = await fetchDistrictRosters(REGION_YEAR, key);
     state.data.meta.regionsAt = new Date().toISOString();
     delete state.data._oprPct;
@@ -255,36 +255,33 @@ function districtTeams(code, year) {
 // District seasons that didn't really happen (Israel 2026 was disrupted by war).
 const SKIP_DISTRICTS = { 2026: ['isr'] };
 
+// Final league region lists (frozen; see scripts/freeze-regions.mjs).
 function regionTeams(region) {
-  return [...new Set(Object.values(state.data.regions?.[region] || {}).flat())].sort((a, b) => a - b);
+  return Object.keys(REGION_ROSTERS[region] || {}).map(Number).sort((a, b) => a - b);
 }
+// How many of the region's regionals a team attends (0 if not in the region).
+const regionCount = (team, region) => REGION_ROSTERS[region]?.[team]?.[0] || 0;
 
-// team -> 2027 event codes, across all regions
+// team -> its 2027 regions, regional count and known event codes
 function teamRegionEvents(team) {
   const out = [];
-  for (const [region, evs] of Object.entries(state.data.regions || {})) {
-    for (const [code, teams] of Object.entries(evs)) if (teams.includes(team)) out.push({ region, code });
+  for (const [region, teams] of Object.entries(REGION_ROSTERS)) {
+    const e = teams[team];
+    if (e) out.push({ region, count: e[0], codes: e[1] });
   }
   return out;
 }
 
 function renderRegions() {
   const sel = state.ui.region && REGIONS[state.ui.region] ? state.ui.region : Object.keys(REGIONS)[0];
-  $('#regionSel').innerHTML = Object.entries(REGIONS).map(([r, codes]) => {
-    const n = regionTeams(r).length;
-    return `<option value="${esc(r)}" ${r === sel ? 'selected' : ''}>${esc(r)} · ${codes.length} events${state.data.regions ? ` · ${n} teams` : ''}</option>`;
-  }).join('');
+  $('#regionSel').innerHTML = Object.keys(REGIONS).map((r) =>
+    `<option value="${esc(r)}" ${r === sel ? 'selected' : ''}>${esc(r)} · ${regionTeams(r).length} teams</option>`).join('');
   renderRegionHint();
 }
 function renderRegionHint() {
   const r = $('#regionSel').value;
-  const evs = state.data.regions?.[r];
-  if (!evs) {
-    $('#regionHint').textContent = state.settings.tbaKey ? 'Rosters will be fetched from TBA when you generate.' : 'Rosters not loaded yet — add a TBA key in Settings or wait for the next site build.';
-    return;
-  }
-  const empty = REGIONS[r].filter((c) => !(evs[c] || []).length);
-  $('#regionHint').textContent = `${REGIONS[r].map((c) => `${c} (${(evs[c] || []).length})`).join(' · ')}` + (empty.length ? ` — ${empty.length} event${empty.length > 1 ? 's have' : ' has'} no ${REGION_YEAR} roster yet.` : '');
+  const twos = Object.values(REGION_ROSTERS[r] || {}).filter((e) => e[0] >= 2).length;
+  $('#regionHint').textContent = `Final league list · ${REGIONS[r].length} regionals (${REGIONS[r].join(', ')}) · ${twos} teams attend 2+ of them.`;
 }
 
 function renderDistricts() {
@@ -359,15 +356,8 @@ async function resolvePool() {
   }
   if (t === 'region') {
     const region = $('#regionSel').value;
-    if (!regionTeams(region).length && state.settings.tbaKey) {
-      $('#genMsg').textContent = `Fetching ${REGION_YEAR} rosters from TBA…`;
-      state.data.regions = await fetchRegionRosters(REGION_YEAR, REGIONS, state.settings.tbaKey);
-      state.data.meta.regionsAt = new Date().toISOString();
-      persistData(); renderRegions();
-      $('#genMsg').textContent = '';
-    }
     const teams = regionTeams(region);
-    if (!teams.length) throw new Error(`No ${REGION_YEAR} rosters found for ${region} yet.${state.settings.tbaKey ? ' TBA may not have published them.' : ' Add a TBA key in Settings to fetch them.'}`);
+    if (!teams.length) throw new Error(`No teams in the ${region} list.`);
     return { teams, label: `${region} ${REGION_YEAR}`, pool: { type: 'region', value: region } };
   }
   if (t === 'district') {
@@ -593,14 +583,14 @@ $('#importFile').onchange = async (e) => {
 };
 $('#exportCsvBtn').onclick = () => {
   const l = activeList(); if (!l) return;
-  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'award_pts_avg', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `events_${REGION_YEAR}`, 'picks', 'notes'];
+  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'award_pts_avg', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `regionals_in_region_${REGION_YEAR}`, `events_${REGION_YEAR}`, 'picks', 'notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const f = (v, d = 2) => (v == null ? '' : Number(v).toFixed(d));
   const lines = l.order.map((t, i) => {
     const r = state.rows.get(t);
     return [i + 1, t, r?.name, f(r?.score), f(r?.shooterEpa, 1), f(r?.pnpEpa, 1), ...YEARS.map((y) => r?.years[y].norm ?? ''),
       r?.awardPts.impact, r?.awardPts.ei, r?.awardPts.tech, r?.awardPts.culture, r?.awardTotal, f(r?.awardAvg, 2),
-      f(r?.trend, 2), r?.trendLabel, f(r?.trendDelta, 1), r?.years[2026].opr, teamRegionEvents(t).map((e) => e.code).join(' '), pickCount(l, t), state.notes[t] || ''].map(q).join(',');
+      f(r?.trend, 2), r?.trendLabel, f(r?.trendDelta, 1), r?.years[2026].opr, l.pool?.type === 'region' ? regionCount(t, l.pool.value) : '', teamRegionEvents(t).flatMap((e) => e.codes).join(' '), pickCount(l, t), state.notes[t] || ''].map(q).join(',');
   });
   download(`${l.name.replace(/[^\w-]+/g, '_')}.csv`, [head.join(','), ...lines].join('\n'), 'text/csv');
 };
@@ -686,7 +676,7 @@ function renderList() {
     const pickCls = c >= max ? 'full' : c > 0 ? 'p1' : '';
     return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
-      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
+      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="Attends ${regionCount(t, l.pool.value)} ${esc(l.pool.value)} regionals">${regionCount(t, l.pool.value)}× regionals</span>` : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
       <td class="num"><span class="score"><span class="score-bar"><i style="width:${r.score || 0}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
       <td class="num">${r.shooterEpa != null ? fmt(r.shooterEpa, 0) : '<span class="na">—</span>'}</td>
       <td class="num">${r.pnpEpa != null ? fmt(r.pnpEpa, 0) : '<span class="na">—</span>'}</td>
@@ -862,7 +852,7 @@ function renderDrawer(team) {
   $('#dTeam').textContent = `${team} · ${r.name}`;
   const loc = [r.state, r.country].filter(Boolean).join(', ');
   const evs27 = teamRegionEvents(team);
-  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.code} (${e.region})`).join(', ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
+  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.region} ×${e.count}${e.codes.length ? ` (${e.codes.join(', ')})` : ''}`).join('; ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
   const comp = (k, label) => !state.scoring.weights[k] && (k === 'trend' || k === 'opr') ? '' : `<div class="comp-bar"><span>${label}</span><span class="track"><i style="width:${r.comps[k] ?? 0}%"></i></span><b>${r.comps[k] == null ? '—' : fmt(r.comps[k], 0)}</b></div>`;
   const delta = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
   const ap = r.awardPts || {};
@@ -891,7 +881,11 @@ function renderDrawer(team) {
     if (v.trim()) state.notes[team] = v; else delete state.notes[team];
     save(K.notes, state.notes);
     const flag = $(`#tbody tr[data-team="${team}"] .team-num`);
-    if (flag) flag.innerHTML = `${team}${state.notes[team] ? '<span class="note-flag" title="Has notes"></span>' : ''}`;
+    if (flag) {
+      const dot = flag.querySelector('.note-flag');
+      if (state.notes[team] && !dot) flag.firstChild.after(Object.assign(document.createElement('span'), { className: 'note-flag', title: 'Has notes' }));
+      if (!state.notes[team] && dot) dot.remove();
+    }
   };
   const wrap = $('#chartWrap'), tip = $('#chartTip');
   wrap.addEventListener('pointermove', (e) => {
@@ -907,6 +901,7 @@ function renderDrawer(team) {
 /* ---------------- boot ---------------- */
 applyTheme();
 renderGenerator();
+renderRegions();
 syncCopyOpts();
 renderSavedLists();
 renderList();
