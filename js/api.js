@@ -12,7 +12,7 @@ export const GAME_NAMES = { 2023: 'Charged Up', 2024: 'Crescendo', 2025: 'Reefsc
 export const DISTRICT_NAMES = {
   ca: 'California', chs: 'Chesapeake', fch: 'Chesapeake', fim: 'Michigan', fin: 'Indiana', fit: 'Texas',
   fma: 'Mid-Atlantic', fnc: 'North Carolina', fsc: 'South Carolina', isr: 'Israel', ne: 'New England',
-  ont: 'Ontario', pch: 'Peachtree', pnw: 'Pacific Northwest', win: 'Wisconsin',
+  ont: 'Ontario', pch: 'Peachtree', pnw: 'Pacific Northwest', tx: 'Texas', win: 'Wisconsin',
 };
 
 const SB = 'https://api.statbotics.io/v3';
