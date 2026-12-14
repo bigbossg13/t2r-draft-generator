@@ -103,11 +103,14 @@ async function initData() {
   state.data = d;
 
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
-  if (!Object.keys(d.epa[2026]).length || stale) await refreshEpa(!Object.keys(d.epa[2026]).length);
+  const hasEpa = Object.keys(d.epa[2026]).length > 0;
+  if (!hasEpa) await refreshEpa(true);
   refreshStatus();
   renderDistricts();
   renderRegions();
   recompute();
+  // Old-but-usable data: show it now, refresh from Statbotics in the background.
+  if (hasEpa && stale) refreshEpa(false);
 }
 
 async function refreshEpa(loud = true) {
