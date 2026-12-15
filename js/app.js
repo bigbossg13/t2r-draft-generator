@@ -630,6 +630,40 @@ function renderListMeta() {
   const picked = l.order.filter((t) => isGone(l, t)).length;
   const poolLabel = l.pool?.type === 'region' ? `${l.pool.value} region ${REGION_YEAR}` : l.pool?.type === 'district' ? `District ${l.pool.value}` : l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
   $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} off the board · ${l.order.length - picked} available`;
+  const d = rosterDiff(l);
+  if (d && (d.add.length || d.drop.length)) {
+    const b = document.createElement('button');
+    b.className = 'roster-flag'; b.id = 'syncRoster';
+    b.title = 'This list was made before the league region list changed. Click to add the new teams (slotted in by score) and remove teams no longer in this region.';
+    b.textContent = `Region list changed: ${[d.add.length && `+${d.add.length} new`, d.drop.length && `−${d.drop.length} moved out`].filter(Boolean).join(', ')} · Sync`;
+    b.onclick = () => syncRoster(l);
+    $('#listMeta').append(' ', b);
+  }
+}
+
+// Region lists saved before the league sheet changed can hold teams that moved
+// regions or miss teams that moved in. Picked teams are never dropped.
+function rosterDiff(l) {
+  if (l.pool?.type !== 'region' || !REGION_ROSTERS[l.pool.value]) return null;
+  const roster = REGION_ROSTERS[l.pool.value];
+  const inList = new Set(l.order);
+  return {
+    add: Object.keys(roster).map(Number).filter((t) => !inList.has(t)),
+    drop: l.order.filter((t) => !roster[t] && !pickCount(l, t)),
+  };
+}
+function syncRoster(l) {
+  const d = rosterDiff(l); if (!d) return;
+  const drop = new Set(d.drop);
+  l.order = l.order.filter((t) => !drop.has(t));
+  const plays = poolPlays(l.pool);
+  const sc = new Map(scoreTeams([...l.order, ...d.add], state.data, state.scoring, state.awards, plays).map((r) => [r.team, r.score ?? -1]));
+  for (const t of d.add.sort((a, b) => sc.get(b) - sc.get(a))) {
+    const i = l.order.findIndex((u) => !isGone(l, u) && sc.get(u) < sc.get(t));
+    l.order.splice(i < 0 ? l.order.length : i, 0, t);
+  }
+  touch(l); recompute();
+  toast(`Synced to league region list: +${d.add.length}, −${d.drop.length}`);
 }
 
 function metricCell(yr, metric) {
