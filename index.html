@@ -97,6 +97,10 @@
         <details class="sub" open>
           <summary>Weights</summary>
           <div id="weightSliders"></div>
+          <div class="slider-field">
+            <div class="slider-label"><span>2-Play multiplier <em class="hint">region boards</em></span><output id="twoPlayOut"></output></div>
+            <input type="range" id="twoPlay" min="1" max="2.5" step="0.05" title="2-Play teams attend two regionals and earn more fantasy points. Their desirability is multiplied by this; ×2 treats them as worth double." />
+          </div>
           <label class="toggle" style="margin:4px 0 8px" title="AutoRank leaves teams unscored if they have no shooter-year or no pick-and-place-year EPA. Turn on to score them from what they do have.">
             <input type="checkbox" id="fillMissing" /><span class="track"></span><span>Score teams missing a game type</span>
           </label>

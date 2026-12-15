@@ -15,6 +15,7 @@ export const DEFAULT_SCORING = {
   weights: { shooter: 50, pnp: 25, awards: 25, trend: 0, opr: 0 },
   trendThreshold: 0.5,
   fillMissing: false, // AutoRank leaves a team unscored if it lacks shooter, pick/place or award data
+  twoPlayMult: 1.5, // 2-Play teams (two regionals) score more fantasy points; their score is multiplied by this
 };
 
 export const PRESETS = {
@@ -93,7 +94,8 @@ export function trendLabel(sl, threshold = 0.5) {
 }
 
 /** Score a pool of team numbers. Normalization is relative to the pool, as in AutoRank. */
-export function scoreTeams(teams, data, scoring, awardsCfg) {
+/** plays (optional): { team: 1 | 2 } for region pools — 2-Play scores get multiplied by twoPlayMult. */
+export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
   const s = { ...DEFAULT_SCORING, ...scoring, weights: { ...DEFAULT_SCORING.weights, ...scoring?.weights } };
   const aw = { points: { ...DEFAULT_AWARDS.points, ...awardsCfg?.points }, patterns: { ...DEFAULT_AWARDS.patterns, ...awardsCfg?.patterns } };
   const compiled = compile(aw);
@@ -165,7 +167,11 @@ export function scoreTeams(teams, data, scoring, awardsCfg) {
       }
       num += v * w; den += w;
     }
-    r.score = (missing && !s.fillMissing) || !den ? null : Math.round((num / den) * 100) / 100;
+    r.baseScore = (missing && !s.fillMissing) || !den ? null : num / den;
+    r.plays = plays?.[r.team] ?? null;
+    r.playMult = r.plays >= 2 ? Number(s.twoPlayMult) || 1 : 1;
+    r.score = r.baseScore == null ? null : Math.round(r.baseScore * r.playMult * 100) / 100;
+    r.baseScore = r.baseScore == null ? null : Math.round(r.baseScore * 100) / 100;
   });
   return rows;
 }

@@ -238,6 +238,8 @@ function renderGenerator() {
   const ap = activePreset();
   $$('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.v === ap));
   $('#fillMissing').checked = !!state.scoring.fillMissing;
+  $('#twoPlay').value = state.scoring.twoPlayMult; setFill($('#twoPlay'));
+  $('#twoPlayOut').textContent = `×${Number(state.scoring.twoPlayMult).toFixed(2).replace(/0$/, '')}`;
   $('#weightSliders').innerHTML = Object.entries(WEIGHT_LABELS).map(([k, label]) => `
     <div class="slider-field">
       <div class="slider-label"><span>${label}</span><output id="w-${k}-out">${state.scoring.weights[k]}</output></div>
@@ -339,6 +341,11 @@ $('#presets').onclick = (e) => {
   state.scoring.weights = { ...state.scoring.weights, trend: 0, opr: 0, ...PRESETS[b.dataset.v].weights };
   renderGenerator(); scoringChanged();
 };
+$('#twoPlay').oninput = (e) => {
+  state.scoring.twoPlayMult = +e.target.value; setFill(e.target);
+  $('#twoPlayOut').textContent = `×${Number(e.target.value).toFixed(2).replace(/0$/, '')}`;
+  scoringChanged();
+};
 $('#fillMissing').onchange = (e) => { state.scoring.fillMissing = e.target.checked; scoringChanged(); };
 $('#weightSliders').oninput = (e) => {
   const k = e.target.dataset.w; if (!k) return;
@@ -348,6 +355,10 @@ $('#weightSliders').oninput = (e) => {
   $$('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.v === ap));
   scoringChanged();
 };
+
+// { team: plays } for a region pool, so 2-Play teams get the multiplier; null for other pools.
+const poolPlays = (pool) => (pool?.type === 'region' && REGION_ROSTERS[pool.value]
+  ? Object.fromEntries(Object.entries(REGION_ROSTERS[pool.value]).map(([t, [n]]) => [t, n])) : null);
 
 const rankRows = (rows) => rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.team - b.team);
 
@@ -402,7 +413,7 @@ $('#generateBtn').onclick = async () => {
   $('#genMsg').textContent = '';
   try {
     const { teams, label, pool } = await resolvePool();
-    const rows = rankRows(scoreTeams(teams, state.data, state.scoring, state.awards));
+    const rows = rankRows(scoreTeams(teams, state.data, state.scoring, state.awards, poolPlays(pool)));
     const now = new Date();
     const list = {
       id: uid(),
@@ -424,7 +435,7 @@ $('#generateBtn').onclick = async () => {
 $('#rerankBtn').onclick = () => {
   const l = activeList(); if (!l) return toast('Open a list first');
   const prev = [...l.order];
-  const rows = rankRows(scoreTeams(l.order, state.data, state.scoring, state.awards));
+  const rows = rankRows(scoreTeams(l.order, state.data, state.scoring, state.awards, poolPlays(l.pool)));
   l.order = rows.map((r) => r.team);
   touch(l); recompute();
   $('#genMsg').textContent = '';
@@ -603,7 +614,7 @@ $('#exportCsvBtn').onclick = () => {
 function recompute() {
   const l = activeList();
   state.rows = new Map();
-  if (l) for (const r of scoreTeams(l.order, state.data, state.scoring, state.awards)) state.rows.set(r.team, r);
+  if (l) for (const r of scoreTeams(l.order, state.data, state.scoring, state.awards, poolPlays(l.pool))) state.rows.set(r.team, r);
   renderList();
 }
 
@@ -681,7 +692,7 @@ function renderList() {
     return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
       <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="2-Play: attends two regionals">2-Play</span>` : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
-      <td class="num"><span class="score"><span class="score-bar"><i style="width:${r.score || 0}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
+      <td class="num"><span class="score"><span class="score-bar"><i style="width:${Math.min(100, r.score || 0)}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
       <td class="num">${r.shooterEpa != null ? fmt(r.shooterEpa, 0) : '<span class="na">—</span>'}</td>
       <td class="num">${r.pnpEpa != null ? fmt(r.pnpEpa, 0) : '<span class="na">—</span>'}</td>
       ${YEARS.map((y) => `<td class="num yr">${metricCell(r.years[y] || {}, state.ui.metric)}</td>`).join('')}
@@ -851,7 +862,7 @@ function trendChart(r) {
 }
 
 function renderDrawer(team) {
-  const r = state.rows.get(team) || scoreTeams([team], state.data, state.scoring, state.awards)[0];
+  const r = state.rows.get(team) || scoreTeams([team], state.data, state.scoring, state.awards, poolPlays(activeList()?.pool))[0];
   const l = activeList();
   $('#dTeam').textContent = `${team} · ${r.name}`;
   const loc = [r.state, r.country].filter(Boolean).join(', ');
@@ -863,7 +874,7 @@ function renderDrawer(team) {
   const rank = l ? l.order.indexOf(team) + 1 : null;
   $('#dBody').innerHTML = `
     <div class="stat-grid">
-      <div class="stat"><div class="k">Desirability</div><div class="v">${r.score == null ? '—' : fmt(r.score)}</div></div>
+      <div class="stat"><div class="k">Desirability${r.playMult > 1 ? ` <span class="chip">2-Play ×${r.playMult}</span>` : ''}</div><div class="v">${r.score == null ? '—' : fmt(r.score)}${r.playMult > 1 && r.baseScore != null ? `<span class="hint"> (${fmt(r.baseScore)} base)</span>` : ''}</div></div>
       <div class="stat"><div class="k"><span class="gt shooter"></span>Shooter EPA</div><div class="v">${fmt(r.shooterEpa, 0)}</div></div>
       <div class="stat"><div class="k"><span class="gt pnp"></span>Pick/place EPA</div><div class="v">${fmt(r.pnpEpa, 0)}</div></div>
       <div class="stat"><div class="k">List rank</div><div class="v">${rank || '—'}</div></div>
