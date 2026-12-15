@@ -263,10 +263,10 @@ const SKIP_DISTRICTS = { 2026: ['isr'] };
 function regionTeams(region) {
   return Object.keys(REGION_ROSTERS[region] || {}).map(Number).sort((a, b) => a - b);
 }
-// How many of the region's regionals a team attends (0 if not in the region).
+// A team's plays in a region: 1-Play or 2-Play (0 if it isn't in that region).
 const regionCount = (team, region) => REGION_ROSTERS[region]?.[team]?.[0] || 0;
 
-// team -> its 2027 regions, regional count and known event codes
+// team -> its 2027 region, plays and known event codes
 function teamRegionEvents(team) {
   const out = [];
   for (const [region, teams] of Object.entries(REGION_ROSTERS)) {
@@ -284,8 +284,8 @@ function renderRegions() {
 }
 function renderRegionHint() {
   const r = $('#regionSel').value;
-  const twos = Object.values(REGION_ROSTERS[r] || {}).filter((e) => e[0] >= 2).length;
-  $('#regionHint').textContent = `Final league list · ${REGIONS[r].length} regionals (${REGIONS[r].join(', ')}) · ${twos} teams attend 2+ of them.`;
+  const v = Object.values(REGION_ROSTERS[r] || {});
+  $('#regionHint').textContent = `League sheet · ${v.filter((e) => e[0] === 1).length} 1-Play + ${v.filter((e) => e[0] >= 2).length} 2-Play · regionals: ${REGIONS[r].join(', ')}`;
 }
 
 function renderDistricts() {
@@ -587,7 +587,7 @@ $('#importFile').onchange = async (e) => {
 };
 $('#exportCsvBtn').onclick = () => {
   const l = activeList(); if (!l) return;
-  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'award_pts_avg', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `regionals_in_region_${REGION_YEAR}`, `events_${REGION_YEAR}`, 'picks', 'notes'];
+  const head = ['rank', 'team', 'name', 'desirability', 'shooter_epa', 'pick_place_epa', ...YEARS.map((y) => `norm_epa_${y}`), 'impact_pts', 'ei_pts', 'tech_pts', 'culture_pts', 'award_pts_total', 'award_pts_avg', 'epa_slope_per_year', 'epa_trend', 'epa_delta', 'opr_2026', `plays_${REGION_YEAR}`, `events_${REGION_YEAR}`, 'picks', 'notes'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const f = (v, d = 2) => (v == null ? '' : Number(v).toFixed(d));
   const lines = l.order.map((t, i) => {
@@ -680,7 +680,7 @@ function renderList() {
     const pickCls = c >= max ? 'full' : c > 0 ? 'p1' : '';
     return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
-      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="Attends ${regionCount(t, l.pool.value)} ${esc(l.pool.value)} regionals">${regionCount(t, l.pool.value)}× regionals</span>` : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
+      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="2-Play: attends two regionals">2-Play</span>` : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
       <td class="num"><span class="score"><span class="score-bar"><i style="width:${r.score || 0}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
       <td class="num">${r.shooterEpa != null ? fmt(r.shooterEpa, 0) : '<span class="na">—</span>'}</td>
       <td class="num">${r.pnpEpa != null ? fmt(r.pnpEpa, 0) : '<span class="na">—</span>'}</td>
@@ -856,7 +856,7 @@ function renderDrawer(team) {
   $('#dTeam').textContent = `${team} · ${r.name}`;
   const loc = [r.state, r.country].filter(Boolean).join(', ');
   const evs27 = teamRegionEvents(team);
-  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.region} ×${e.count}${e.codes.length ? ` (${e.codes.join(', ')})` : ''}`).join('; ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
+  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.region} ${e.count}-Play${e.codes.length ? ` (${e.codes.join(', ')})` : ''}`).join('; ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
   const comp = (k, label) => !state.scoring.weights[k] && (k === 'trend' || k === 'opr') ? '' : `<div class="comp-bar"><span>${label}</span><span class="track"><i style="width:${r.comps[k] ?? 0}%"></i></span><b>${r.comps[k] == null ? '—' : fmt(r.comps[k], 0)}</b></div>`;
   const delta = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
   const ap = r.awardPts || {};
