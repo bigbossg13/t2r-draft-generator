@@ -17,6 +17,7 @@ export const DISTRICT_NAMES = {
 
 const SB = 'https://api.statbotics.io/v3';
 const TBA = 'https://www.thebluealliance.com/api/v3';
+const M13 = 'https://actions.match13.com/v1';
 
 // Event types we count for OPR (skip offseason 99 and preseason 100).
 const OFFICIAL_EVENT_TYPES = new Set([0, 1, 2, 3, 4, 5, 6]);
@@ -26,7 +27,8 @@ async function getJSON(url, headers = {}, tries = 4) {
   for (let i = 0; i < tries; i++) {
     try {
       const res = await fetch(url, { headers });
-      if (res.status === 401) throw Object.assign(new Error('TBA rejected the API key (401).'), { fatal: true });
+      if (res.status === 401) throw Object.assign(new Error(`${url.includes('match13') ? 'Match 13' : 'TBA'} rejected the API key (401).`), { fatal: true });
+      if (res.status === 429) { const w = +res.headers.get('retry-after') || 30; await new Promise((r) => setTimeout(r, Math.min(w, 120) * 1000)); throw new Error(`Rate limited (429) for ${url}`); }
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
       return await res.json();
@@ -81,6 +83,30 @@ export async function fetchStatboticsYear(year, onProgress) {
     if (page.length < 1000) break;
   }
   return { info, epa };
+}
+
+/**
+ * Match 13 xP ratings for a season (match13.com). Needs an API key and doesn't allow browser
+ * (CORS) requests, so only the snapshot build calls this. Rows use the same layout as
+ * Statbotics: [xP points, normalized xP, percentile 0-1, auto, teleop, endgame, winrate, matches, rank, district].
+ * `sb` (that season's Statbotics rows, if any) fills in winrate, match count and district.
+ */
+export async function fetchMatch13Year(year, key, sb = {}) {
+  const h = { Authorization: `Bearer ${key}` };
+  const epa = {};
+  for (let page = 1; page; ) {
+    const r = await getJSON(`${M13}/years/${year}/teams?limit=1000&page=${page}`, h);
+    for (const t of r?.teams || []) {
+      const s = sb[t.teamNumber];
+      epa[t.teamNumber] = [
+        r2(t.xp), r2(t.normXp), r2(t.percentile / 100),
+        r2(t.xAuto), r2(t.xTele), r2(t.xEnd),
+        s?.[6] ?? null, s?.[7] ?? 1, t.rank ?? null, s?.[9] ?? null,
+      ];
+    }
+    page = r?.nextPage || 0;
+  }
+  return epa;
 }
 
 /**

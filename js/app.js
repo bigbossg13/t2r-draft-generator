@@ -31,8 +31,8 @@ const state = {
 };
 
 function emptyData() {
-  const d = { info: {}, epa: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
-  for (const y of YEARS) { d.epa[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
+  const d = { info: {}, epa: {}, epaM13: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null, m13At: null } };
+  for (const y of YEARS) { d.epa[y] = {}; d.epaM13[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
   return d;
 }
 function mergeScoring(s) {
@@ -76,7 +76,18 @@ function refreshStatus() {
   const nEpa = Object.keys(state.data.epa[2026] || {}).length;
   if (!nEpa) return setStatus('No EPA data', 'warn');
   const tba = hasTba(state.data);
-  setStatus(`EPA ${YEARS[0]}–${YEARS.at(-1)}${tba ? ' · OPR & awards' : ' · no TBA data'}`, tba ? 'ok' : 'warn');
+  setStatus(`${useM13() ? 'Match 13 xP' : 'EPA'} ${YEARS[0]}–${YEARS.at(-1)}${tba ? ' · OPR & awards' : ' · no TBA data'}`, tba ? 'ok' : 'warn');
+}
+
+// Which ratings drive scoring: Statbotics EPA (default) or Match 13 xP.
+const hasM13 = (d = state.data) => Object.keys(d.epaM13?.[2026] || {}).length > 0;
+const useM13 = () => state.scoring.epaSource === 'match13' && hasM13();
+const ratingData = () => (useM13() ? { ...state.data, epa: state.data.epaM13 } : state.data);
+function renderSourceSel() {
+  const sel = $('#epaSource');
+  sel.querySelector('option[value=match13]').disabled = !hasM13();
+  sel.querySelector('option[value=match13]').textContent = hasM13() ? 'Match 13 xP' : 'Match 13 xP (not loaded yet)';
+  sel.value = useM13() ? 'match13' : 'statbotics';
 }
 
 function persistData() {
@@ -102,14 +113,18 @@ async function initData() {
   if (epaSrc) { Object.assign(d.info, epaSrc.info); for (const y of YEARS) d.epa[y] = epaSrc.epa?.[y] || {}; d.meta.epaAt = epaSrc.meta.epaAt; }
   const tbaSrc = pick(cached, snap, 'tbaAt');
   if (tbaSrc) { for (const y of YEARS) { d.opr[y] = tbaSrc.opr?.[y] || {}; d.awards[y] = tbaSrc.awards?.[y] || {}; } d.meta.tbaAt = tbaSrc.meta.tbaAt; d.meta.tbaYears = tbaSrc.meta.tbaYears || []; }
+  const m13Src = pick(cached, snap, 'm13At');
+  if (m13Src?.epaM13) { for (const y of YEARS) d.epaM13[y] = m13Src.epaM13[y] || {}; d.meta.m13At = m13Src.meta.m13At; }
   const regSrc = pick(cached, snap, 'regionsAt');
   if (regSrc?.districts) { d.districts = regSrc.districts; d.meta.regionsAt = regSrc.meta.regionsAt; }
   state.data = d;
 
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
-  const hasEpa = Object.keys(d.epa[2026]).length > 0;
+  let hasEpa = Object.keys(d.epa[2026]).length > 0;
+  if (!hasEpa && hasM13(d)) { for (const y of YEARS) d.epa[y] = d.epaM13[y]; hasEpa = true; } // Statbotics never loaded: run on Match 13
   if (!hasEpa) await refreshEpa(true);
   refreshStatus();
+  renderSourceSel();
   renderDistricts();
   renderRegions();
   recompute();
@@ -190,14 +205,14 @@ function progress(frac, text) {
 
 function renderDataSummary() {
   const d = state.data;
-  let html = '<div class="h">Season</div><div class="h">EPA teams</div><div class="h">OPR teams · award winners</div>';
+  let html = '<div class="h">Season</div><div class="h">EPA · Match 13 teams</div><div class="h">OPR teams · award winners</div>';
   for (const y of YEARS) {
     html += `<div><span class="gt ${GAME_TYPES[y]}"></span>${y} <span class="hint">${GAME_NAMES[y]}</span></div>
-      <div>${Object.keys(d.epa[y] || {}).length || '—'}</div>
+      <div>${Object.keys(d.epa[y] || {}).length || '—'} · ${Object.keys(d.epaM13?.[y] || {}).length || '—'}</div>
       <div>${Object.keys(d.opr[y] || {}).length || '—'} · ${Object.keys(d.awards[y] || {}).length || '—'}</div>`;
   }
   const when = (s) => (s ? new Date(s).toLocaleString() : 'never');
-  html += `<div class="hint" style="grid-column:1/-1;margin-top:8px">EPA updated ${when(d.meta.epaAt)} · TBA updated ${when(d.meta.tbaAt)}</div>`;
+  html += `<div class="hint" style="grid-column:1/-1;margin-top:8px">EPA updated ${when(d.meta.epaAt)} · Match 13 updated ${when(d.meta.m13At)} · TBA updated ${when(d.meta.tbaAt)}</div>`;
   $('#dataSummary').innerHTML = html;
 }
 
@@ -358,6 +373,10 @@ $('#twoPlay').oninput = (e) => {
   scoringChanged();
 };
 $('#fillMissing').onchange = (e) => { state.scoring.fillMissing = e.target.checked; scoringChanged(); };
+$('#epaSource').onchange = (e) => {
+  state.scoring.epaSource = e.target.value; scoringChanged(); refreshStatus();
+  toast(`Scoring with ${useM13() ? 'Match 13 xP' : 'Statbotics EPA'}. Re-rank an open list to re-sort it.`);
+};
 $('#weightSliders').oninput = (e) => {
   const k = e.target.dataset.w; if (!k) return;
   state.scoring.weights[k] = +e.target.value; setFill(e.target);
@@ -424,7 +443,7 @@ $('#generateBtn').onclick = async () => {
   $('#genMsg').textContent = '';
   try {
     const { teams, label, pool } = await resolvePool();
-    const rows = rankRows(scoreTeams(teams, state.data, state.scoring, state.awards, poolPlays(pool)));
+    const rows = rankRows(scoreTeams(teams, ratingData(), state.scoring, state.awards, poolPlays(pool)));
     const now = new Date();
     const list = {
       id: uid(),
@@ -445,7 +464,7 @@ $('#generateBtn').onclick = async () => {
 $('#rerankBtn').onclick = () => {
   const l = activeList(); if (!l) return toast('Open a list first');
   const prev = [...l.order];
-  const rows = rankRows(scoreTeams(l.order, state.data, state.scoring, state.awards, poolPlays(l.pool)));
+  const rows = rankRows(scoreTeams(l.order, ratingData(), state.scoring, state.awards, poolPlays(l.pool)));
   l.order = rows.map((r) => r.team);
   touch(l); recompute();
   $('#genMsg').textContent = '';
@@ -649,7 +668,7 @@ $('#exportCsvBtn').onclick = () => {
 function recompute() {
   const l = activeList();
   state.rows = new Map();
-  if (l) for (const r of scoreTeams(l.order, state.data, state.scoring, state.awards, poolPlays(l.pool))) state.rows.set(r.team, r);
+  if (l) for (const r of scoreTeams(l.order, ratingData(), state.scoring, state.awards, poolPlays(l.pool))) state.rows.set(r.team, r);
   renderList();
 }
 
@@ -693,7 +712,7 @@ function syncRoster(l) {
   const drop = new Set(d.drop);
   l.order = l.order.filter((t) => !drop.has(t));
   const plays = poolPlays(l.pool);
-  const sc = new Map(scoreTeams([...l.order, ...d.add], state.data, state.scoring, state.awards, plays).map((r) => [r.team, r.score ?? -1]));
+  const sc = new Map(scoreTeams([...l.order, ...d.add], ratingData(), state.scoring, state.awards, plays).map((r) => [r.team, r.score ?? -1]));
   for (const t of d.add.sort((a, b) => sc.get(b) - sc.get(a))) {
     const i = l.order.findIndex((u) => !isGone(l, u) && sc.get(u) < sc.get(t));
     l.order.splice(i < 0 ? l.order.length : i, 0, t);
@@ -939,7 +958,7 @@ function trendChart(r) {
 }
 
 function renderDrawer(team) {
-  const r = state.rows.get(team) || scoreTeams([team], state.data, state.scoring, state.awards, poolPlays(activeList()?.pool))[0];
+  const r = state.rows.get(team) || scoreTeams([team], ratingData(), state.scoring, state.awards, poolPlays(activeList()?.pool))[0];
   const l = activeList();
   $('#dTeam').textContent = `${team} · ${r.name}`;
   const loc = [r.state, r.country].filter(Boolean).join(', ');
@@ -958,7 +977,7 @@ function renderDrawer(team) {
       <div class="stat"><div class="k">Trend (${r.trendLabel})</div><div class="v">${r.trend == null ? '—' : (r.trend > 0 ? '+' : '') + r.trend.toFixed(1)}<span class="hint">/yr</span></div></div>
       <div class="stat"><div class="k">EPA Δ first→last</div><div class="v">${delta(r.trendDelta)}</div></div>
     </div>
-    <div><h3>Normalized EPA trend</h3><div class="chart" id="chartWrap">${trendChart(r)}</div>
+    <div><h3>${useM13() ? "Normalized Match 13 xP" : "Normalized EPA"} trend</h3><div class="chart" id="chartWrap">${trendChart(r)}</div>
       <div class="legend" style="padding:6px 0 0"><span><span class="gt shooter"></span>Shooter season</span><span><span class="gt pnp"></span>Pick &amp; place season</span></div></div>
     <div><h3>Score breakdown <span class="hint">(0–100 within this pool)</span></h3><div class="comp-bars">${comp('shooter', 'Shooter')}${comp('pnp', 'P&amp;P')}${comp('awards', 'Awards')}${comp('trend', 'Trend')}${comp('opr', 'OPR')}</div></div>
     <div><h3>By season</h3>

@@ -1,9 +1,9 @@
 // Builds data/snapshot.json so the site loads instantly without anyone needing a TBA key.
-// Usage: TBA_KEY=xxxx node scripts/build-data.mjs [previous-snapshot.json]
+// Usage: TBA_KEY=xxxx M13_KEY=m13_live_xxxx node scripts/build-data.mjs [previous-snapshot.json]
 // If a source (Statbotics, TBA) is down, that part is copied from the previous snapshot instead,
 // so a bad day for an API never ships a site without data.
 import { writeFile, mkdir, readFile } from 'node:fs/promises';
-import { YEARS, fetchStatboticsYear, fetchTbaYear, fetchDistrictRosters } from '../js/api.js';
+import { YEARS, fetchStatboticsYear, fetchMatch13Year, fetchTbaYear, fetchDistrictRosters } from '../js/api.js';
 import { REGION_YEAR } from '../js/regions.js';
 
 let prev = null;
@@ -34,6 +34,32 @@ try {
 } catch (e) {
   console.log(`\nStatbotics failed: ${e.message}`);
   keep('EPA', ['info', 'epa'], ['epaAt']);
+}
+
+// Match 13 xP (match13.com): a second rating source, and the fallback when Statbotics is down.
+const m13Key = process.env.M13_KEY;
+if (m13Key) {
+  try {
+    const epaM13 = {};
+    for (const y of YEARS) {
+      process.stdout.write(`Match 13 ${y}… `);
+      epaM13[y] = await fetchMatch13Year(y, m13Key, out.epa?.[y] || {});
+      console.log(Object.keys(epaM13[y]).length, 'teams');
+    }
+    out.epaM13 = epaM13;
+    out.meta.m13At = new Date().toISOString();
+  } catch (e) {
+    console.log(`\nMatch 13 failed: ${e.message}`);
+    keep('Match 13 ratings', ['epaM13'], ['m13At']);
+  }
+} else {
+  console.log('M13_KEY not set — keeping previous Match 13 ratings if any.');
+  keep('Match 13 ratings', ['epaM13'], ['m13At']);
+}
+if (!out.meta.epaAt && out.meta.m13At) {
+  // No Statbotics data at all: run on Match 13 ratings. Team names come from TBA below if possible.
+  console.log('Using Match 13 ratings as the EPA data.');
+  out.epa = out.epaM13; out.meta.epaAt = out.meta.m13At; out.meta.epaFrom = 'match13';
 }
 
 const key = process.env.TBA_KEY;

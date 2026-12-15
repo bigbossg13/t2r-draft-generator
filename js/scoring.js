@@ -17,6 +17,7 @@ export const DEFAULT_SCORING = {
   trendThreshold: 0.5,
   fillMissing: false, // AutoRank leaves a team unscored if it lacks shooter, pick/place or award data
   recentWeight: 1.5, // 2025 & 2026 count this many times as much as 2023 & 2024 (EPA averages, awards, OPR)
+  epaSource: 'statbotics', // or 'match13' (Match 13 xP, from the snapshot)
   twoPlayMult: 1.5, // 2-Play teams (two regionals) score more fantasy points; their score is multiplied by this
 };
 

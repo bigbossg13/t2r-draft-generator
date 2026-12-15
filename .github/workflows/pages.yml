@@ -32,6 +32,7 @@ jobs:
       - name: Build data snapshot
         env:
           TBA_KEY: ${{ secrets.TBA_KEY }}
+          M13_KEY: ${{ secrets.M13_KEY }}
         run: node scripts/build-data.mjs "$RUNNER_TEMP/prev.json" || cp "$RUNNER_TEMP/prev.json" data/snapshot.json
       - name: Stamp asset URLs so browsers fetch fresh files after each deploy
         run: |

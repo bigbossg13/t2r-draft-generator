@@ -44,6 +44,10 @@ Then open http://localhost:8000. To build a data snapshot locally:
 TBA_KEY=yourkey node scripts/build-data.mjs
 ```
 
+## Match 13 ratings (optional second source)
+
+The snapshot build also pulls [Match 13](https://www.match13.com) xP ratings for 2023–2026 when the repo secret `M13_KEY` is set (make a key at match13.com/account). Pick **Rating source → Match 13 xP** in the Generate panel to score with them instead of Statbotics EPA. If Statbotics is down at build time, the build keeps the last good Statbotics data; if there is none at all, it runs on Match 13. Match 13's API doesn't allow browser requests, so its data only refreshes when the site redeploys (every push and weekly).
+
 ## Team board (shared lists)
 
 Lists can be shared live with the whole team through Firebase Realtime Database (project `t2r-drafts`, config in `js/team.js`).
