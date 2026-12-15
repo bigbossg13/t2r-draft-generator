@@ -47,6 +47,7 @@
             <button class="ghost sm" id="exportAllBtn" title="Download all lists as JSON">Backup</button>
           </div>
         </div>
+        <div class="team-row" id="teamRow"></div>
         <ul class="saved-lists" id="savedLists"></ul>
         <input type="file" id="importFile" accept="application/json" hidden />
       </section>
@@ -112,6 +113,9 @@
         </details>
 
         <button class="ghost wide" id="awardsBtn">Awards formula…</button>
+        <label class="toggle hidden" id="genTeamWrap" style="margin:2px 0 10px" title="New lists go straight to the shared team board">
+          <input type="checkbox" id="genToTeam" /><span class="track"></span><span>Save to team board</span>
+        </label>
         <div class="gen-actions">
           <button class="primary" id="generateBtn">Generate new list</button>
           <button class="ghost" id="rerankBtn" title="Re-sort the open list with the current formula">Re-rank open list</button>
@@ -136,6 +140,7 @@
             </div>
             <div class="row-gap wrap">
               <span class="save-state" id="saveState">Saved</span>
+              <button class="ghost sm hidden" id="shareBtn" title="Move this list to the shared team board">Share to team</button>
               <button class="ghost sm" id="dupBtn">Duplicate</button>
               <button class="ghost sm" id="exportCsvBtn">CSV</button>
               <button class="ghost sm danger" id="deleteBtn">Delete</button>
@@ -231,6 +236,31 @@
   <div class="scrim hidden" id="scrim"></div>
 
   <!-- Modals -->
+  <dialog id="teamDlg" class="dlg">
+    <form method="dialog" id="teamForm">
+      <h2>Team board</h2>
+      <div id="teamJoin">
+        <p class="hint">Everyone who enters the same passcode shares the same lists, picks and team notes, live. Lists you don't share stay only in this browser.</p>
+        <label class="field"><span>Team passcode</span><input id="teamPass" type="password" autocomplete="off" placeholder="Ask your team lead" /></label>
+        <label class="field"><span>Your name</span><input id="teamName" maxlength="24" placeholder="Shown on edits, e.g. Sam" /></label>
+        <p class="hint" id="teamMsg" role="status"></p>
+        <div class="dlg-actions">
+          <button value="cancel" class="ghost">Cancel</button>
+          <button type="button" class="primary" id="teamJoinBtn">Join</button>
+        </div>
+      </div>
+      <div id="teamManage" class="hidden">
+        <p class="hint" id="teamWho"></p>
+        <label class="field"><span>Your name</span><input id="teamName2" maxlength="24" /></label>
+        <p class="hint">Team lists sync instantly for everyone. If two people edit at once, both changes are kept (picks are merged team by team).</p>
+        <div class="dlg-actions">
+          <button type="button" class="ghost danger" id="teamLeaveBtn">Leave board</button>
+          <button value="cancel" class="primary">Done</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="settingsDlg" class="dlg">
     <form method="dialog">
       <h2>Settings</h2>

@@ -1,12 +1,14 @@
 import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
 import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
 import { REGION_ROSTERS } from './region-rosters.js?v=__BUILD__';
+import { hashPasscode, boardExists, createBoard, startSync } from './team.js?v=__BUILD__';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
 /* ---------------- storage ---------------- */
 const K = {
   data: 't2r.data.v1', settings: 't2r.settings', lists: 't2r.lists', active: 't2r.active',
   scoring: 't2r.scoring.v2', awards: 't2r.awards.v2', notes: 't2r.teamNotes', ui: 't2r.ui',
+  team: 't2r.team', teamCache: 't2r.teamCache',
 };
 const load = (k, fb) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('save failed', k, e); return false; } };
@@ -18,7 +20,9 @@ const state = {
   settings: load(K.settings, { tbaKey: '', theme: null }),
   scoring: mergeScoring(load(K.scoring, null)),
   awards: load(K.awards, null) || clone(DEFAULT_AWARDS),
-  lists: load(K.lists, {}),
+  lists: { ...load(K.lists, {}), ...(load(K.team, null) ? load(K.teamCache, {}) : {}) },
+  team: load(K.team, null), // { key, name } once joined
+  teamCtl: null, teamOnline: false, teamPresence: [],
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
   ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}) },
@@ -428,9 +432,8 @@ $('#generateBtn').onclick = async () => {
       createdAt: now.toISOString(), updatedAt: now.toISOString(),
       order: rows.map((r) => r.team), picks: {}, pickLog: [], doubleMode: false, notes: '', pool,
     };
-    state.lists[list.id] = list;
-    openList(list.id);
-    persistLists();
+    if (state.teamCtl && $('#genToTeam').checked) list.team = true;
+    addList(list);
     toast(`Generated ${rows.length} teams`);
   } catch (e) {
     $('#genMsg').textContent = e.message;
@@ -479,21 +482,42 @@ $('#saveRulesBtn').onclick = () => {
 
 /* ---------------- lists ---------------- */
 const activeList = () => state.lists[state.activeId] || null;
-function persistLists() { save(K.lists, state.lists); save(K.active, state.activeId); renderSavedLists(); }
+function persistLists() {
+  const local = {}, team = {};
+  for (const [id, l] of Object.entries(state.lists)) (l.team ? team : local)[id] = l;
+  save(K.lists, local); if (state.team) save(K.teamCache, team);
+  save(K.active, state.activeId); renderSavedLists();
+}
+// Add a brand-new list (generated, duplicated, shared) and open it.
+function addList(list) {
+  state.lists[list.id] = list;
+  if (list.team) state.teamCtl?.pushList(list.id);
+  openList(list.id); persistLists();
+}
 let saveTimer;
 function touch(l) {
   l.updatedAt = new Date().toISOString();
-  $('#saveState').textContent = 'Saving…';
+  if (l.team) state.teamCtl?.pushList(l.id);
+  $('#saveState').textContent = l.team ? 'Syncing…' : 'Saving…';
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { persistLists(); $('#saveState').textContent = 'Saved ✓'; renderListMeta(); }, 250);
+  saveTimer = setTimeout(() => { persistLists(); $('#saveState').textContent = l.team ? (state.teamOnline ? 'Synced ✓' : 'Offline · will sync') : 'Saved ✓'; renderListMeta(); }, 250);
 }
 
 function renderSavedLists() {
-  const ls = Object.values(state.lists).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  $('#savedLists').innerHTML = ls.length ? ls.map((l) => `
+  const ls = Object.values(state.lists).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const item = (l) => `
     <li class="${l.id === state.activeId ? 'active' : ''}"><button data-id="${l.id}">
       <span class="sl-name">${esc(l.name)}</span><span class="sl-meta">${l.order.length} · ${relTime(l.updatedAt)}</span>
-    </button></li>`).join('') : '<li class="none">Nothing saved yet.</li>';
+    </button></li>`;
+  const mine = ls.filter((l) => !l.team);
+  if (!state.team) {
+    $('#savedLists').innerHTML = mine.length ? mine.map(item).join('') : '<li class="none">Nothing saved yet.</li>';
+  } else {
+    const team = ls.filter((l) => l.team);
+    $('#savedLists').innerHTML = `<li class="grp">Team board</li>${team.length ? team.map(item).join('') : '<li class="none">No team lists yet. Generate one with “Save to team board” on, or Share a list.</li>'}
+      <li class="grp">Only in this browser</li>${mine.length ? mine.map(item).join('') : '<li class="none">None.</li>'}`;
+  }
+  renderTeamRow();
 }
 $('#savedLists').onclick = (e) => { const b = e.target.closest('button[data-id]'); if (b) openList(b.dataset.id); };
 
@@ -517,11 +541,15 @@ $('#listNotes').oninput = (e) => { const l = activeList(); if (!l) return; l.not
 $('#dupBtn').onclick = () => {
   const l = activeList(); if (!l) return;
   const c = { ...clone(l), id: uid(), name: l.name + ' (copy)', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-  state.lists[c.id] = c; openList(c.id); persistLists(); toast('List duplicated');
+  delete c.editedBy; delete c.editedAt;
+  if (c.team && !state.teamCtl) delete c.team;
+  addList(c); toast(c.team ? 'List duplicated on the team board' : 'List duplicated');
 };
 $('#deleteBtn').onclick = () => {
   const l = activeList(); if (!l) return;
-  if (!confirm(`Delete “${l.name}”? This can't be undone.`)) return;
+  if (l.team && !state.teamCtl) return toast('Reconnect to the team board to delete team lists');
+  if (!confirm(l.team ? `Delete “${l.name}” from the team board for everyone? This can't be undone.` : `Delete “${l.name}”? This can't be undone.`)) return;
+  if (l.team) state.teamCtl.removeList(l.id).catch((e) => toast('Delete failed: ' + e.message));
   delete state.lists[l.id];
   state.activeId = Object.values(state.lists).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id || null;
   persistLists(); recompute(); toast('List deleted');
@@ -595,7 +623,7 @@ $('#importFile').onchange = async (e) => {
   try {
     const j = JSON.parse(await f.text());
     let n = 0;
-    for (const l of Object.values(j.lists || {})) { if (l?.order) { state.lists[l.id || uid()] = l; n++; } }
+    for (const l of Object.values(j.lists || {})) { if (l?.order) { const id = l.id && !state.lists[l.id]?.team ? l.id : uid(); delete l.team; state.lists[id] = { ...l, id }; n++; } }
     Object.assign(state.notes, j.teamNotes || {});
     save(K.notes, state.notes);
     persistLists(); recompute();
@@ -630,6 +658,14 @@ function renderListMeta() {
   const picked = l.order.filter((t) => isGone(l, t)).length;
   const poolLabel = l.pool?.type === 'region' ? `${l.pool.value} region ${REGION_YEAR}` : l.pool?.type === 'district' ? `District ${l.pool.value}` : l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
   $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} off the board · ${l.order.length - picked} available`;
+  if (l.team) {
+    const tag = document.createElement('span');
+    tag.className = 'team-tag'; tag.textContent = 'Team board';
+    tag.title = 'Shared live with everyone on the team board';
+    $('#listMeta').prepend(tag, ' ');
+    if (l.editedBy) $('#listMeta').append(` · last edit ${l.editedBy} ${relTime(new Date(l.editedAt || Date.now()).toISOString())}`);
+  }
+  $('#shareBtn').classList.toggle('hidden', !state.teamCtl || !!l.team);
   const d = rosterDiff(l);
   if (d && (d.add.length || d.drop.length)) {
     const b = document.createElement('button');
@@ -936,6 +972,7 @@ function renderDrawer(team) {
     const v = e.target.value;
     if (v.trim()) state.notes[team] = v; else delete state.notes[team];
     save(K.notes, state.notes);
+    state.teamCtl?.setNote(team, v);
     const flag = $(`#tbody tr[data-team="${team}"] .team-num`);
     if (flag) {
       const dot = flag.querySelector('.note-flag');
@@ -954,6 +991,132 @@ function renderDrawer(team) {
   wrap.addEventListener('pointerleave', () => tip.classList.remove('show'));
 }
 
+/* ---------------- team board ---------------- */
+function renderTeamRow() {
+  const row = $('#teamRow');
+  if (!state.team) {
+    row.innerHTML = `<button class="ghost sm" id="teamOpen">Join team board</button><span class="hint">Share lists, picks &amp; notes live</span>`;
+  } else {
+    const n = state.teamPresence.length;
+    const who = [...new Set(state.teamPresence)];
+    row.innerHTML = `<button class="team-status" id="teamOpen" title="${esc(who.join(', ') || 'Team board')}">
+      <span class="dot ${state.teamCtl ? (state.teamOnline ? 'ok' : 'warn') : 'busy'}"></span>
+      <span>Team board · ${state.teamCtl ? (state.teamOnline ? `${n} online` : 'offline') : 'connecting…'}</span></button>`;
+  }
+  $('#teamOpen').onclick = openTeamDlg;
+  $('#genTeamWrap').classList.toggle('hidden', !state.teamCtl);
+}
+
+let renderQueued = false;
+function queueRender(full) {
+  if (full) queueRender.full = true;
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    persistLists();
+    if (queueRender.full) { queueRender.full = false; recompute(); if (drawerTeam != null && document.activeElement?.id !== 'teamNote') renderDrawer(drawerTeam); }
+    else renderListMeta();
+  });
+}
+
+async function connectTeam() {
+  const t = state.team; if (!t) return;
+  renderTeamRow();
+  try {
+    state.teamCtl = await startSync(t.key, { name: t.name }, {
+      getList: (id) => state.lists[id],
+      onList(id, list, meta, metaOnly) {
+        if (metaOnly) { const l = state.lists[id]; if (l && meta) { l.editedBy = meta.by; l.editedAt = meta.at; } queueRender(false); return; }
+        if (!list) {
+          if (!state.lists[id]) return;
+          const wasActive = state.activeId === id;
+          delete state.lists[id];
+          if (wasActive) { state.activeId = Object.values(state.lists).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0]?.id || null; toast('That list was deleted from the team board'); }
+          queueRender(true); return;
+        }
+        const cur = state.lists[id];
+        const next = { ...list, team: true, editedBy: meta?.by, editedAt: meta?.at };
+        if (cur) { for (const k of Object.keys(cur)) delete cur[k]; Object.assign(cur, next); } else state.lists[id] = next;
+        queueRender(id === state.activeId);
+      },
+      onNote(team, text) {
+        if (drawerTeam === +team && document.activeElement?.id === 'teamNote') return; // don't clobber typing
+        if (text) state.notes[team] = text; else delete state.notes[team];
+        save(K.notes, state.notes); queueRender(true);
+      },
+      onPresence(names) { state.teamPresence = names; renderTeamRow(); },
+      onStatus(online, err) { state.teamOnline = online; renderTeamRow(); if (err) toast(err); },
+      onReady() {},
+    });
+    renderTeamRow(); renderSavedLists(); renderList();
+  } catch (e) {
+    state.teamCtl = null; renderTeamRow();
+    toast('Team board: ' + e.message);
+  }
+}
+
+function openTeamDlg() {
+  const joined = !!state.team;
+  $('#teamJoin').classList.toggle('hidden', joined);
+  $('#teamManage').classList.toggle('hidden', !joined);
+  $('#teamMsg').textContent = ''; $('#teamJoinBtn').textContent = 'Join'; delete $('#teamJoinBtn').dataset.create;
+  $('#teamPass').value = '';
+  $('#teamName').value = state.team?.name || state.settings.name || '';
+  $('#teamName2').value = state.team?.name || '';
+  $('#teamWho').textContent = state.teamCtl ? (state.teamOnline ? `${state.teamPresence.length} online: ${[...new Set(state.teamPresence)].join(', ')}` : 'offline, changes will sync when back') : 'not connected';
+  $('#teamDlg').showModal();
+}
+async function joinTeam() {
+  const pass = $('#teamPass').value, name = $('#teamName').value.trim();
+  const msg = $('#teamMsg'), btn = $('#teamJoinBtn');
+  if (pass.trim().length < 6) { msg.textContent = 'Passcode must be at least 6 characters.'; return; }
+  if (!name) { msg.textContent = 'Add your name so the team can see who edited what.'; return; }
+  btn.disabled = true; msg.textContent = 'Connecting…';
+  try {
+    const key = await hashPasscode(pass);
+    if (btn.dataset.create !== key && !(await boardExists(key))) {
+      msg.textContent = 'No team board uses this passcode yet. Check the spelling, or click Create board to start a new one.';
+      btn.textContent = 'Create board'; btn.dataset.create = key; return;
+    }
+    if (btn.dataset.create === key) await createBoard(key);
+    state.team = { key, name }; save(K.team, state.team);
+    state.settings.name = name; save(K.settings, state.settings);
+    $('#teamDlg').close();
+    await connectTeam();
+    if (state.teamCtl) {
+      for (const [t, v] of Object.entries(state.notes)) state.teamCtl.setNote(t, v); // share this browser's notes
+      toast('Joined the team board');
+    }
+  } catch (e) { msg.textContent = e.message; }
+  finally { btn.disabled = false; }
+}
+$('#teamJoinBtn').onclick = joinTeam;
+$('#teamForm').onsubmit = (e) => { if (!state.team && e.submitter?.value !== 'cancel') { e.preventDefault(); joinTeam(); } };
+$('#teamName2').onchange = (e) => {
+  const n = e.target.value.trim(); if (!n || !state.team) return;
+  state.team.name = n; save(K.team, state.team); state.teamCtl?.setName(n); toast('Name updated');
+};
+$('#teamLeaveBtn').onclick = () => {
+  if (state.teamCtl?.hasPending() && !confirm('Some changes are still syncing. Leave anyway?')) return;
+  if (!confirm('Leave the team board on this browser? Team lists stay on the board for everyone else; rejoin any time with the passcode.')) return;
+  state.teamCtl?.stop(); state.teamCtl = null; state.team = null; state.teamPresence = [];
+  for (const [id, l] of Object.entries(state.lists)) if (l.team) delete state.lists[id];
+  if (!state.lists[state.activeId]) state.activeId = Object.values(state.lists)[0]?.id || null;
+  try { localStorage.removeItem(K.team); localStorage.removeItem(K.teamCache); } catch {}
+  $('#teamDlg').close(); persistLists(); recompute(); toast('Left the team board');
+};
+$('#shareBtn').onclick = () => {
+  const l = activeList(); if (!l || l.team || !state.teamCtl) return;
+  if (!confirm(`Move “${l.name}” to the team board? Everyone on the board will be able to see and edit it.`)) return;
+  l.team = true; l.updatedAt = new Date().toISOString();
+  state.teamCtl.pushList(l.id); persistLists(); renderList();
+  toast('Shared to the team board');
+};
+$('#genToTeam').checked = state.ui.genToTeam !== false;
+$('#genToTeam').onchange = (e) => { state.ui.genToTeam = e.target.checked; save(K.ui, state.ui); };
+window.addEventListener('beforeunload', (e) => { if (state.teamCtl?.hasPending()) { e.preventDefault(); e.returnValue = ''; } });
+
 /* ---------------- boot ---------------- */
 applyTheme();
 renderGenerator();
@@ -962,3 +1125,4 @@ syncCopyOpts();
 renderSavedLists();
 renderList();
 initData();
+connectTeam();

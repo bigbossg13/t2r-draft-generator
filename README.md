@@ -43,3 +43,14 @@ Then open http://localhost:8000. To build a data snapshot locally:
 ```bash
 TBA_KEY=yourkey node scripts/build-data.mjs
 ```
+
+## Team board (shared lists)
+
+Lists can be shared live with the whole team through Firebase Realtime Database (project `t2r-drafts`, config in `js/team.js`).
+
+- **Join:** click **Join team board** under Saved lists, enter the team passcode and your name. The first person to use a new passcode creates the board.
+- **What's shared:** team-board lists (order, picks, double picks, list notes, name) and per-team scouting notes. Lists under "Only in this browser" stay private until you click **Share to team**. With **Save to team board** on, new lists go straight to the board.
+- **Simultaneous edits** are merged field by field; picks merge team by team, so two people marking picks at once never lose one.
+- **Security:** a board lives at `/boards/<sha256 of passcode>`, and the rules deny listing `/boards`, so only people who know the passcode can find or edit it. Use a passphrase that's hard to guess. To lock everyone out, change the passcode (start a new board) and share lists to it.
+
+The security rules live in `firebase/database.rules.json`. Paste them into Firebase console → Realtime Database → **Rules** → Publish whenever they change.
