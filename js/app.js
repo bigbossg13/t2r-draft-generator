@@ -238,6 +238,8 @@ function renderGenerator() {
   const ap = activePreset();
   $$('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.v === ap));
   $('#fillMissing').checked = !!state.scoring.fillMissing;
+  $('#recent').value = state.scoring.recentWeight; setFill($('#recent'));
+  $('#recentOut').textContent = `×${+state.scoring.recentWeight}`;
   $('#twoPlay').value = state.scoring.twoPlayMult; setFill($('#twoPlay'));
   $('#twoPlayOut').textContent = `×${Number(state.scoring.twoPlayMult).toFixed(2).replace(/0$/, '')}`;
   $('#weightSliders').innerHTML = Object.entries(WEIGHT_LABELS).map(([k, label]) => `
@@ -340,6 +342,11 @@ $('#presets').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
   state.scoring.weights = { ...state.scoring.weights, trend: 0, opr: 0, ...PRESETS[b.dataset.v].weights };
   renderGenerator(); scoringChanged();
+};
+$('#recent').oninput = (e) => {
+  state.scoring.recentWeight = +e.target.value; setFill(e.target);
+  $('#recentOut').textContent = `×${+e.target.value}`;
+  scoringChanged();
 };
 $('#twoPlay').oninput = (e) => {
   state.scoring.twoPlayMult = +e.target.value; setFill(e.target);

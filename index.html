@@ -98,13 +98,17 @@
           <summary>Weights</summary>
           <div id="weightSliders"></div>
           <div class="slider-field">
+            <div class="slider-label"><span>Recent seasons weight <em class="hint">2025 &amp; 2026</em></span><output id="recentOut"></output></div>
+            <input type="range" id="recent" min="1" max="3" step="0.25" title="How much more 2025 and 2026 count than 2023 and 2024 in the shooter / pick-place EPA averages and award points. ×1 = all four seasons equal." />
+          </div>
+          <div class="slider-field">
             <div class="slider-label"><span>2-Play multiplier <em class="hint">region boards</em></span><output id="twoPlayOut"></output></div>
             <input type="range" id="twoPlay" min="1" max="2.5" step="0.05" title="2-Play teams attend two regionals and earn more fantasy points. Their desirability is multiplied by this; ×2 treats them as worth double." />
           </div>
           <label class="toggle" style="margin:4px 0 8px" title="AutoRank leaves teams unscored if they have no shooter-year or no pick-and-place-year EPA. Turn on to score them from what they do have.">
             <input type="checkbox" id="fillMissing" /><span class="track"></span><span>Score teams missing a game type</span>
           </label>
-          <p class="hint">Desirability = weighted sum of each metric min-max scaled to 0–100 within the pool (T2R AutoRank). Shooter EPA = avg normalized EPA of 2024 &amp; 2026; pick/place = 2023 &amp; 2025.</p>
+          <p class="hint">Desirability = weighted sum of each metric min-max scaled to 0–100 within the pool (T2R AutoRank). Shooter EPA = avg normalized EPA of 2024 &amp; 2026; pick/place = 2023 &amp; 2025, with 2025–26 weighted by the recent-seasons slider.</p>
         </details>
 
         <button class="ghost wide" id="awardsBtn">Awards formula…</button>

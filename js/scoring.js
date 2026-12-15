@@ -2,6 +2,7 @@
 //
 //   Shooter EPA     = mean Statbotics normalized EPA over even seasons (2024, 2026)
 //   Pick/place EPA  = mean normalized EPA over odd seasons (2023, 2025)
+//   (2025 & 2026 are weighted by recentWeight, default 1.5x, in these averages and in awards)
 //   Awards          = Impact 60 · Engineering Inspiration 45 · Technical 20 · Culture 5, summed over 2023–2026
 //                     and shown as the per-season average (total ÷ 4). Scaling doesn't change the min-max score.
 //   Desirability    = 0.50·norm(shooter) + 0.25·norm(pick/place) + 0.25·norm(awards)
@@ -15,6 +16,7 @@ export const DEFAULT_SCORING = {
   weights: { shooter: 50, pnp: 25, awards: 25, trend: 0, opr: 0 },
   trendThreshold: 0.5,
   fillMissing: false, // AutoRank leaves a team unscored if it lacks shooter, pick/place or award data
+  recentWeight: 1.5, // 2025 & 2026 count this many times as much as 2023 & 2024 (EPA averages, awards, OPR)
   twoPlayMult: 1.5, // 2-Play teams (two regionals) score more fantasy points; their score is multiplied by this
 };
 
@@ -70,6 +72,9 @@ function minMax(vals) {
 }
 
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+// a: [[value, weight], ...]
+const wmean = (a) => { const w = a.reduce((s, [, x]) => s + x, 0); return a.length && w ? a.reduce((s, [v, x]) => s + v * x, 0) / w : null; };
+const RECENT_FROM = 2025; // "last two seasons" = 2025 & 2026
 
 function oprPercentiles(data) {
   if (data._oprPct) return data._oprPct;
@@ -101,6 +106,8 @@ export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
   const compiled = compile(aw);
   const oprPct = oprPercentiles(data);
   const tba = hasTba(data);
+  const yw = (y) => (y >= RECENT_FROM ? Math.max(0, Number(s.recentWeight) || 1) : 1);
+  const ywSum = YEARS.reduce((sum, y) => sum + yw(y), 0);
 
   const rows = teams.map((team) => {
     const t = String(team);
@@ -109,6 +116,7 @@ export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
     const even = [], odd = [], series = [], oprs = [];
     const awardPts = { impact: 0, ei: 0, tech: 0, culture: 0 };
     const awardList = [];
+    let awardWeighted = 0;
     for (const y of YEARS) {
       const e = data.epa?.[y]?.[t];
       const o = data.opr?.[y]?.[t];
@@ -119,16 +127,19 @@ export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
         opr: o?.[0] ?? null, oprAvg: o?.[1] ?? null, oprEvents: o?.[2] ?? 0, oprPct: oprPct[y]?.[t] ?? null,
       };
       if (yr.norm != null) {
-        (GAME_TYPES[y] === 'shooter' ? even : odd).push(yr.norm);
+        (GAME_TYPES[y] === 'shooter' ? even : odd).push([yr.norm, yw(y)]);
         series.push([y, yr.norm]);
       }
-      if (yr.oprPct != null) oprs.push(yr.oprPct * 100);
+      if (yr.oprPct != null) oprs.push([yr.oprPct * 100, yw(y)]);
+      let yearAwardPts = 0;
       for (const a of data.awards?.[y]?.[t] || []) {
         const cat = classifyAward(a, compiled);
         const pts = cat ? Number(aw.points[cat]) || 0 : 0;
         if (cat) awardPts[cat] += pts;
+        yearAwardPts += pts;
         awardList.push({ year: y, name: a[1], event: a[2], cat, pts });
       }
+      awardWeighted += yearAwardPts * yw(y);
       years[y] = yr;
     }
     const sl = slope(series);
@@ -137,11 +148,12 @@ export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
       team: Number(team),
       name: info[0] || '—', state: info[1] || '', country: info[2] || '', district: info[3] || '', rookie: info[4] || null,
       years, awardList, awardPts, awardTotal,
-      awardAvg: awardTotal / YEARS.length, // average award points per season (2023–2026)
-      shooterEpa: mean(even), pnpEpa: mean(odd),
+      awardAvg: awardTotal / YEARS.length, // average award points per season (2023–2026), as displayed
+      awardScore: awardWeighted / ywSum, // recency-weighted per-season average, used for scoring
+      shooterEpa: wmean(even), pnpEpa: wmean(odd),
       trend: sl, trendLabel: trendLabel(sl, s.trendThreshold),
       trendDelta: series.length > 1 ? series.at(-1)[1] - series[0][1] : null,
-      oprScore: oprs.length ? mean(oprs) : null,
+      oprScore: wmean(oprs),
       comps: {},
     };
   });
@@ -149,7 +161,7 @@ export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
   const norms = {
     shooter: minMax(rows.map((r) => r.shooterEpa)),
     pnp: minMax(rows.map((r) => r.pnpEpa)),
-    awards: minMax(rows.map((r) => (tba ? r.awardAvg : null))),
+    awards: minMax(rows.map((r) => (tba ? r.awardScore : null))),
     trend: minMax(rows.map((r) => r.trend)),
     opr: minMax(rows.map((r) => r.oprScore)),
   };
