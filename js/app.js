@@ -748,6 +748,37 @@ function trendText(r) {
   return `<span class="delta ${r.trendLabel}" title="${r.trendLabel}: normalized EPA ${r.trend > 0 ? '+' : ''}${r.trend.toFixed(1)} per season">${arrow} ${r.trend > 0 ? '+' : ''}${r.trend.toFixed(0)}</span>`;
 }
 
+// The highest team on the list that can still be picked (follows manual ordering).
+function renderNextPick(l) {
+  const box = $('#nextPick');
+  const avail = l.order.filter((t) => !isGone(l, t));
+  if (!avail.length) { box.innerHTML = `<div class="np-done">Board cleared: every team on this list is picked.</div>`; return; }
+  const t = avail[0], r = state.rows.get(t) || {};
+  const rank = l.order.indexOf(t) + 1, c = pickCount(l, t);
+  const twoPlay = l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2;
+  const stat = (k, v, d = 0) => `<div class="np-stat"><div class="k">${k}</div><div class="v">${v == null ? '—' : fmt(v, d)}</div></div>`;
+  box.innerHTML = `
+    <div class="np-main">
+      <div class="np-label">Next best pick <span>#${rank} on this list${c ? ` · ${c} of 2 picked` : ''}</span></div>
+      <div class="np-team"><button class="np-num" data-open="${t}" title="Open team details">${t}</button>${twoPlay ? '<span class="chip np-chip">2-Play</span>' : ''}</div>
+      <div class="np-name">${esc(r.name || '')}</div>
+    </div>
+    <div class="np-stats">${stat('Score', r.score, 1)}${stat('Shooter', r.shooterEpa)}${stat('P&amp;P', r.pnpEpa)}${stat('Awards', r.awardAvg, 1)}</div>
+    <div class="np-actions">
+      <button class="primary" data-pick="${t}">${c ? 'Mark 2nd pick' : 'Mark picked'}</button>
+      <button class="ghost" data-copy="${t}">Copy #</button>
+    </div>
+    ${avail.length > 1 ? `<div class="np-next"><span>Then</span>${avail.slice(1, 6).map((u) => `<button data-open="${u}" title="${esc(state.rows.get(u)?.name || '')}">${u}</button>`).join('')}</div>` : ''}`;
+}
+$('#nextPick').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.pick) togglePick(+b.dataset.pick);
+  else if (b.dataset.open) openDrawer(+b.dataset.open);
+  else if (b.dataset.copy) {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast(`Copied ${b.dataset.copy}`); } catch { toast('Copy failed'); }
+  }
+};
+
 function renderList() {
   const l = activeList();
   $('#emptyState').classList.toggle('hidden', !!l);
@@ -766,6 +797,7 @@ function renderList() {
     th.classList.toggle('asc', state.ui.sort?.key === th.dataset.sort && state.ui.sort.dir === 1);
   });
   renderListMeta();
+  renderNextPick(l);
 
   const q = state.ui.search;
   const visible = [];
