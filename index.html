@@ -149,6 +149,7 @@
             <div class="row-gap wrap">
               <span class="save-state" id="saveState">Saved</span>
               <button class="ghost sm hidden" id="shareBtn" title="Move this list to the shared team board">Share to team</button>
+              <button class="ghost sm" id="slffBtn" title="Mark teams already drafted on slff.brennanbibic.com">Link SLFF draft</button>
               <button class="ghost sm" id="dupBtn">Duplicate</button>
               <button class="ghost sm" id="exportCsvBtn">CSV</button>
               <button class="ghost sm danger" id="deleteBtn">Delete</button>
@@ -266,6 +267,22 @@
           <button type="button" class="ghost danger" id="teamLeaveBtn">Leave board</button>
           <button value="cancel" class="primary">Done</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="slffDlg" class="dlg">
+    <form method="dialog">
+      <h2>Link SLFF draft</h2>
+      <p class="hint">Teams drafted on slff.brennanbibic.com are marked off this list automatically, checked every 15 seconds while the list is open. Your own picks and notes aren't changed.</p>
+      <label class="field"><span>League</span><select id="slffLeague"></select></label>
+      <label class="field"><span>Draft</span><select id="slffDraft"></select></label>
+      <label class="field"><span>Our team <em class="hint">highlights our picks and tells you when we're on the clock</em></span><select id="slffOurs"></select></label>
+      <p class="hint" id="slffMsg" role="status"></p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost danger hidden" id="slffUnlink">Unlink</button>
+        <button value="cancel" class="ghost">Cancel</button>
+        <button type="button" class="primary" id="slffSave">Link</button>
       </div>
     </form>
   </dialog>

@@ -1,6 +1,7 @@
 import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
 import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
 import { REGION_ROSTERS } from './region-rosters.js?v=__BUILD__';
+import { fetchLeagues, fetchLeagueDrafts, fetchDraft, fetchDraftStatus, suggestDraft } from './slff.js?v=__BUILD__';
 import { hashPasscode, boardExists, createBoard, startSync } from './team.js?v=__BUILD__';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
@@ -23,6 +24,7 @@ const state = {
   lists: { ...load(K.lists, {}), ...(load(K.team, null) ? load(K.teamCache, {}) : {}) },
   team: load(K.team, null), // { key, name } once joined
   teamCtl: null, teamOnline: false, teamPresence: [],
+  slff: {}, // draftId -> live draft state from slff.brennanbibic.com (not saved)
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
   ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}) },
@@ -552,6 +554,7 @@ function openList(id) {
   state.activeId = id; state.ui.shown = 250; state.ui.sort = null;
   save(K.active, id);
   recompute();
+  pollDraft();
   renderSavedLists();
 }
 
@@ -581,11 +584,15 @@ $('#moreBtn').onclick = () => { state.ui.shown += 250; renderList(); };
 
 /* ---------------- picks ---------------- */
 const maxPicks = (l) => (l.doubleMode ? 2 : 1);
-const pickCount = (l, t) => l.picks[t] || 0;
+// Manual picks, or picks made in the linked SLFF draft, whichever is more.
+const draftPicks = (l, t) => (l?.slff ? state.slff[l.slff.draftId]?.picks?.[t] || null : null);
+const pickCount = (l, t) => Math.max(l.picks[t] || 0, draftPicks(l, t)?.length || 0);
 const isGone = (l, t) => pickCount(l, t) >= maxPicks(l);
 
 function togglePick(team) {
   const l = activeList(); if (!l) return;
+  const dp = draftPicks(l, team);
+  if (dp && dp.length >= maxPicks(l)) return toast(`${team} was drafted by ${slffTeam(l, dp[0].by).short} on SLFF`);
   const c = pickCount(l, team);
   if (c < maxPicks(l)) { l.picks[team] = c + 1; l.pickLog.push(team); }
   else { delete l.picks[team]; l.pickLog = l.pickLog.filter((t) => t !== team); }
@@ -685,6 +692,8 @@ function renderListMeta() {
     if (l.editedBy) $('#listMeta').append(` · last edit ${l.editedBy} ${relTime(new Date(l.editedAt || Date.now()).toISOString())}`);
   }
   $('#shareBtn').classList.toggle('hidden', !state.teamCtl || !!l.team);
+  $('#slffBtn').textContent = l.slff ? `SLFF: ${l.slff.draftName}` : 'Link SLFF draft';
+  $('#slffBtn').classList.toggle('linked', !!l.slff);
   const d = rosterDiff(l);
   if (d && (d.add.length || d.drop.length)) {
     const b = document.createElement('button');
@@ -752,12 +761,13 @@ function trendText(r) {
 function renderNextPick(l) {
   const box = $('#nextPick');
   const avail = l.order.filter((t) => !isGone(l, t));
-  if (!avail.length) { box.innerHTML = `<div class="np-done">Board cleared: every team on this list is picked.</div>`; return; }
+  const strip = slffStrip(l);
+  if (!avail.length) { box.innerHTML = `${strip}<div class="np-done">Board cleared: every team on this list is picked.</div>`; return; }
   const t = avail[0], r = state.rows.get(t) || {};
   const rank = l.order.indexOf(t) + 1, c = pickCount(l, t);
   const twoPlay = l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2;
   const stat = (k, v, d = 0) => `<div class="np-stat"><div class="k">${k}</div><div class="v">${v == null ? '—' : fmt(v, d)}</div></div>`;
-  box.innerHTML = `
+  box.innerHTML = `${strip}
     <div class="np-main">
       <div class="np-label">Next best pick <span>#${rank} on this list${c ? ` · ${c} of 2 picked` : ''}</span></div>
       <div class="np-team"><button class="np-num" data-open="${t}" title="Open team details">${t}</button>${twoPlay ? '<span class="chip np-chip">2-Play</span>' : ''}</div>
@@ -815,8 +825,10 @@ function renderList() {
     const r = state.rows.get(t) || { team: t, name: '—', years: Object.fromEntries(YEARS.map((y) => [y, {}])), comps: {}, awardPts: null, awardTotal: 0, awardAvg: 0 };
     const c = pickCount(l, t);
     const cls = c >= max ? 'picked' : c > 0 ? 'half' : '';
-    const pickLabel = c === 0 ? 'Pick' : max === 2 ? `${c} of 2` : 'Picked';
-    const pickCls = c >= max ? 'full' : c > 0 ? 'p1' : '';
+    const dp = draftPicks(l, t);
+    const ours = dp?.some((p) => p.by === l.slff.ourTeam);
+    const pickLabel = dp ? (ours ? 'Ours' : esc(slffTeam(l, dp[0].by).short)) + (dp[0].n ? ` · #${dp[0].n}` : '') : c === 0 ? 'Pick' : max === 2 ? `${c} of 2` : 'Picked';
+    const pickCls = (c >= max ? 'full' : c > 0 ? 'p1' : '') + (dp ? ` drafted${ours ? ' ours' : ''}` : '');
     return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
       <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="2-Play: attends two regionals">2-Play</span>` : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
@@ -827,7 +839,7 @@ function renderList() {
       <td class="c-sp"><div class="trend-cell">${spark(r)}${trendText(r)}</div></td>
       <td class="num c-opr">${r.years[2026]?.opr != null ? fmt(r.years[2026].opr) : '<span class="na">—</span>'}</td>
       <td class="num" title="${r.awardPts ? `${r.awardTotal} total ÷ 4 seasons · ` + AWARD_CATS.map((c) => `${AWARD_LABELS[c]} ${r.awardPts[c]}`).join(' · ') : ''}">${r.awardTotal ? fmt(r.awardAvg) : '<span class="na">—</span>'}</td>
-      <td class="c-pick"><button class="pick-btn ${pickCls}" data-pick="${t}">${pickLabel}</button></td>
+      <td class="c-pick"><button class="pick-btn ${pickCls}" data-pick="${t}"${dp ? ` title="Drafted on SLFF by ${esc(slffTeam(l, dp[0].by).name)}"` : ''}>${pickLabel}</button></td>
     </tr>`;
   }).join('');
   $('#tbody').innerHTML = html || `<tr><td colspan="13" class="na" style="text-align:center;padding:28px">No teams match.</td></tr>`;
@@ -1042,6 +1054,102 @@ function renderDrawer(team) {
   wrap.addEventListener('pointerleave', () => tip.classList.remove('show'));
 }
 
+/* ---------------- SLFF live draft ---------------- */
+const slffTeam = (l, id) => state.slff[l.slff?.draftId]?.teams?.[id] || { short: `#${id}`, name: `Team ${id}` };
+const fmtWhen = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function slffStrip(l) {
+  if (!l.slff) return '';
+  const d = state.slff[l.slff.draftId];
+  const head = `<a href="https://slff.brennanbibic.com/drafts/${l.slff.draftId}" target="_blank" rel="noopener">${esc(l.slff.draftName || 'SLFF draft')}</a>`;
+  if (!d?.teams) return `<div class="np-draft">${head} <span class="hint">${d?.err ? esc(d.err) : 'Loading picks…'}</span></div>`;
+  const ours = Object.entries(d.picks).filter(([, ps]) => ps.some((p) => p.by === l.slff.ourTeam)).map(([t]) => t);
+  let clock = '';
+  if (d.current) {
+    const me = d.current.team_id === l.slff.ourTeam, tm = slffTeam(l, d.current.team_id);
+    clock = me ? `<b class="np-clock-me">You're on the clock</b> · pick ${d.current.pick_number}` : `On the clock: <b title="${esc(tm.name)}">${esc(tm.short)}</b> · pick ${d.current.pick_number}`;
+    if (d.current.deadline_utc) clock += ` · due ${fmtWhen(d.current.deadline_utc)}`;
+  } else clock = esc(d.status || '');
+  return `<div class="np-draft${d.current?.team_id === l.slff.ourTeam ? ' me' : ''}">
+    ${head} <span class="sep">·</span> ${clock} <span class="sep">·</span> ${d.made}${d.total ? ` of ${d.total}` : ''} pick${d.made === 1 && !d.total ? '' : 's'}
+    ${ours.length ? `<span class="sep">·</span> Ours: ${ours.join(', ')}` : ''}
+    ${d.err ? `<span class="hint"> · ${esc(d.err)}</span>` : ''}</div>`;
+}
+
+async function pollDraft(full = false) {
+  const id = activeList()?.slff?.draftId; if (!id) return;
+  const cur = state.slff[id];
+  const sig = (x) => x && `${x.status}|${x.made}|${x.total}|${x.current?.pick_number}|${x.current?.team_id}|${JSON.stringify(x.picks)}`;
+  try {
+    let next;
+    if (full || !cur?.teams) { const [dr, st] = await Promise.all([fetchDraft(id), fetchDraftStatus(id)]); next = { ...dr, ...st }; }
+    else next = { ...cur, ...(await fetchDraftStatus(id)) };
+    state.slff[id] = { ...next, err: null };
+    if (sig(next) !== sig(cur) || cur?.err || !cur?.teams) {
+      if (cur?.teams && next.made > cur.made) toast(`SLFF: ${next.made - cur.made} new pick${next.made - cur.made > 1 ? 's' : ''}`);
+      if (!drag && activeList()?.slff?.draftId === id) renderList();
+    }
+  } catch (e) {
+    state.slff[id] = { ...(cur || {}), err: e.message };
+    if (!drag && activeList()?.slff?.draftId === id) renderNextPick(activeList());
+  }
+}
+setInterval(() => { if (document.visibilityState === 'visible') pollDraft(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollDraft(); });
+
+let slffLeagues = null;
+async function openSlffDlg() {
+  const l = activeList(); if (!l) return;
+  const msg = $('#slffMsg');
+  msg.textContent = 'Loading leagues…';
+  $('#slffUnlink').classList.toggle('hidden', !l.slff);
+  $('#slffSave').textContent = l.slff ? 'Save' : 'Link';
+  $('#slffDlg').showModal();
+  try {
+    slffLeagues ||= (await fetchLeagues()).sort((a, b) => b.is_active - a.is_active || b.season - a.season);
+    const def = l.slff?.league || slffLeagues.find((x) => x.is_active && /slff/i.test(x.short_name))?.id || slffLeagues[0]?.id;
+    $('#slffLeague').innerHTML = slffLeagues.map((x) => `<option value="${x.id}" ${x.id === def ? 'selected' : ''}>${esc(x.friendly_name)} (${x.season})${x.is_active ? '' : ' · past'}</option>`).join('');
+    await loadSlffDrafts();
+  } catch (e) { msg.textContent = e.message; }
+}
+async function loadSlffDrafts() {
+  const l = activeList(), msg = $('#slffMsg');
+  msg.textContent = 'Loading drafts…';
+  const drafts = await fetchLeagueDrafts(+$('#slffLeague').value);
+  drafts.sort((a, b) => a.draft_name.localeCompare(b.draft_name));
+  const code = l.pool?.type === 'district' ? String(l.pool.value).replace(/^\d{4}/, '') : '';
+  const guess = drafts.find((d) => d.id === l.slff?.draftId) || suggestDraft(drafts, [l.pool?.value, DISTRICT_NAMES[code], code, l.name.split('·')[0]]);
+  $('#slffDraft').innerHTML = `<option value="">Choose a draft…</option>` + drafts.map((d) => `<option value="${d.id}" ${d.id === guess?.id ? 'selected' : ''}>${esc(d.draft_name)} · ${esc(d.status)}</option>`).join('');
+  msg.textContent = guess ? `Matched “${guess.draft_name}” to this list. Change it if that's wrong.` : '';
+  await loadSlffTeams();
+}
+async function loadSlffTeams() {
+  const l = activeList(), id = +$('#slffDraft').value, sel = $('#slffOurs');
+  if (!id) { sel.innerHTML = '<option value="">—</option>'; return; }
+  const d = await fetchDraft(id);
+  state.slff[id] = { ...(state.slff[id] || {}), ...d };
+  const teams = Object.entries(d.teams).sort((a, b) => a[1].slot - b[1].slot);
+  const def = l.slff?.draftId === id ? l.slff.ourTeam : +(teams.find(([, t]) => /t2r|tractor/i.test(`${t.short} ${t.name}`))?.[0] || 0);
+  sel.innerHTML = `<option value="">None</option>` + teams.map(([tid, t]) => `<option value="${tid}" ${+tid === def ? 'selected' : ''}>${esc(t.name)} (${esc(t.short)})</option>`).join('');
+}
+$('#slffLeague').onchange = () => loadSlffDrafts().catch((e) => { $('#slffMsg').textContent = e.message; });
+$('#slffDraft').onchange = () => { $('#slffMsg').textContent = ''; loadSlffTeams().catch((e) => { $('#slffMsg').textContent = e.message; }); };
+$('#slffSave').onclick = () => {
+  const l = activeList(), id = +$('#slffDraft').value;
+  if (!l) return;
+  if (!id) { $('#slffMsg').textContent = 'Choose a draft first.'; return; }
+  const opt = $('#slffDraft').selectedOptions[0];
+  l.slff = { league: +$('#slffLeague').value, draftId: id, draftName: opt.textContent.split(' · ')[0], ourTeam: +$('#slffOurs').value || null };
+  touch(l); $('#slffDlg').close();
+  renderList(); pollDraft(true);
+  toast(`Linked to ${l.slff.draftName}. Drafted teams will be marked automatically.`);
+};
+$('#slffUnlink').onclick = () => {
+  const l = activeList(); if (!l) return;
+  delete l.slff; touch(l); $('#slffDlg').close(); renderList(); toast('SLFF draft unlinked');
+};
+$('#slffBtn').onclick = openSlffDlg;
+
 /* ---------------- team board ---------------- */
 function renderTeamRow() {
   const row = $('#teamRow');
@@ -1177,3 +1285,4 @@ renderSavedLists();
 renderList();
 initData();
 connectTeam();
+pollDraft(true);

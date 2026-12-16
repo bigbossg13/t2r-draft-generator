@@ -1,0 +1,42 @@
+// Live picks from the SLFF draft site (slff.brennanbibic.com, public API, CORS open).
+// The full draft (team names) is fetched once; /api/draft-status/{id} is polled for picks.
+const BASE = 'https://slff.brennanbibic.com/api';
+
+async function get(path) {
+  const res = await fetch(`${BASE}${path}`);
+  if (res.status === 429) throw new Error('SLFF rate limit hit, retrying shortly');
+  if (!res.ok) throw new Error(`SLFF returned ${res.status}`);
+  return res.json();
+}
+
+export const fetchLeagues = async () => (await get('/leagues')).leagues || [];
+export const fetchLeagueDrafts = async (leagueId) => (await get(`/leagues/${leagueId}/drafts`)).drafts || [];
+
+// { name, status, teams: {teamId: {short, name}}, ...status }
+export async function fetchDraft(draftId) {
+  const d = await get(`/drafts/${draftId}`);
+  const teams = {};
+  for (const t of d.draftTeams || []) teams[t.team_id] = { short: t.team_short || t.team?.short_name || '?', name: t.team?.friendly_name || t.team_short || '', slot: t.slot };
+  return { name: d.draft?.draft_name, teams, ...normStatus(d.status, d.current, (d.draftPicks || []).filter((p) => p.assigned_team_id != null)) };
+}
+
+export async function fetchDraftStatus(draftId) {
+  const s = await get(`/draft-status/${draftId}`);
+  return normStatus(s.status, s.current, s.picks || [], s.picks_total);
+}
+
+function normStatus(status, current, picks, total = null) {
+  const byTeam = {}; // FRC team -> [{ by, n }]
+  for (const p of picks) {
+    const t = +p.pick_id; if (!t) continue;
+    (byTeam[t] ||= []).push({ by: p.assigned_team_id, n: p.pick_number ?? null });
+  }
+  return { status, current: current || null, picks: byTeam, made: picks.length, total, at: Date.now() };
+}
+
+// Best guess at which draft matches a list: "Midwest" -> "Midwest 2027", "West/Pacific" -> "West+Pacific 2027".
+const norm = (s) => String(s || '').toLowerCase().replace(/\b20\d\d\b/g, '').replace(/[^a-z0-9]/g, '');
+export function suggestDraft(drafts, names) {
+  const want = names.map(norm).filter(Boolean);
+  return drafts.find((d) => want.includes(norm(d.draft_name))) || drafts.find((d) => want.some((w) => norm(d.draft_name).startsWith(w) || w.startsWith(norm(d.draft_name)))) || null;
+}

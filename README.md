@@ -48,6 +48,10 @@ TBA_KEY=yourkey node scripts/build-data.mjs
 
 The snapshot build also pulls [Match 13](https://www.match13.com) xP ratings for 2023–2026 when the repo secret `M13_KEY` is set (make a key at match13.com/account). Pick **Rating source → Match 13 xP** in the Generate panel to score with them instead of Statbotics EPA. If Statbotics is down at build time, the build keeps the last good Statbotics data; if there is none at all, it runs on Match 13. Match 13's API doesn't allow browser requests, so its data only refreshes when the site redeploys (every push and weekly).
 
+## Live SLFF drafts
+
+Click **Link SLFF draft** on a list to connect it to a draft on [slff.brennanbibic.com](https://slff.brennanbibic.com). The site guesses the draft from the list's region or district and picks out our team. While the list is open it checks the draft every 15 seconds (the API's recommended rate), strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. Drafted teams are skipped by the next-pick card and by Copy for Discord. The link is saved with the list (and shared on the team board); the picks themselves always come fresh from SLFF.
+
 ## Team board (shared lists)
 
 Lists can be shared live with the whole team through Firebase Realtime Database (project `t2r-drafts`, config in `js/team.js`).

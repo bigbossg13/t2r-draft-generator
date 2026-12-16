@@ -49,7 +49,7 @@ export async function createBoard(key) {
 }
 
 /* ---------- merging ---------- */
-const FIELDS = ['id', 'name', 'createdAt', 'updatedAt', 'order', 'picks', 'pickLog', 'doubleMode', 'notes', 'pool'];
+const FIELDS = ['id', 'name', 'createdAt', 'updatedAt', 'order', 'picks', 'pickLog', 'doubleMode', 'notes', 'pool', 'slff'];
 export function strip(l) {
   const o = {};
   for (const f of FIELDS) if (l[f] !== undefined) o[f] = l[f];
@@ -60,7 +60,7 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Three-way merge: what I changed since `base` wins, everything else comes from `theirs`.
 export function merge(base, mine, theirs) {
   const out = JSON.parse(JSON.stringify(theirs));
-  for (const f of ['name', 'notes', 'doubleMode', 'pool']) if (!same(mine[f], base[f])) out[f] = mine[f];
+  for (const f of ['name', 'notes', 'doubleMode', 'pool', 'slff']) if (!same(mine[f], base[f])) out[f] = mine[f];
   if (!same(mine.order, base.order)) {
     // Keep my ordering, but keep teams they added and drop teams they removed.
     const had = new Set(base.order), theirsSet = new Set(theirs.order);

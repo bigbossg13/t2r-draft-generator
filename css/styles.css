@@ -215,7 +215,7 @@ details.sub[open] summary::after { content: '–'; }
 .roster-flag:hover { background: var(--accent); color: var(--accent-ink); }
 .save-state { font-size: 12px; color: var(--text-3); margin-right: 4px; }
 .next-pick { margin: 4px 18px 6px; padding: 14px 18px; border-radius: var(--radius); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "main stats actions" "next next next"; gap: 6px 24px; align-items: center; }
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "draft draft draft" "main stats actions" "next next next"; gap: 6px 24px; align-items: center; }
 .next-pick:empty { display: none; }
 .np-main { grid-area: main; min-width: 0; }
 .np-label { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-strong); }
@@ -233,14 +233,24 @@ details.sub[open] summary::after { content: '–'; }
 .np-next span { color: var(--text-3); margin-right: 2px; }
 .np-next button { font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .np-next button:hover { border-color: var(--accent); color: var(--accent-strong); }
+.np-draft { grid-area: draft; font-size: 13px; color: var(--text-2); padding-bottom: 8px; margin-bottom: 2px; border-bottom: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); }
+.np-draft a { color: var(--accent-strong); font-weight: 600; text-decoration: none; }
+.np-draft a:hover { text-decoration: underline; }
+.np-draft .sep { color: var(--text-3); margin: 0 2px; }
+.np-draft b { color: var(--text); }
+.np-draft.me { color: var(--text); }
+.np-clock-me { color: var(--accent-strong) !important; text-transform: uppercase; letter-spacing: .04em; }
+.pick-btn.drafted { min-width: 84px; font-size: 11.5px; }
+.pick-btn.drafted.ours { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+#slffBtn.linked { border-color: var(--accent); color: var(--accent-strong); }
 .np-done { font-size: 15px; color: var(--text-2); }
 @media (max-width: 900px) {
-  .next-pick { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main actions" "stats stats" "next next"; }
+  .next-pick { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "draft draft" "main actions" "stats stats" "next next"; }
 }
 @media (max-width: 520px) {
   .np-stats { grid-template-columns: repeat(2, auto); }
   .np-actions { flex-direction: row; }
-  .next-pick { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "actions" "stats" "next"; }
+  .next-pick { grid-template-columns: minmax(0, 1fr); grid-template-areas: "draft" "main" "actions" "stats" "next"; }
 }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 18px 12px; }
 .toolbar select { width: auto; height: 32px; padding: 0 10px; }
