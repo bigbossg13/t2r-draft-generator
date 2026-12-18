@@ -699,8 +699,8 @@ function renderListMeta() {
   if (d && (d.add.length || d.drop.length)) {
     const b = document.createElement('button');
     b.className = 'roster-flag'; b.id = 'syncRoster';
-    b.title = 'This list was made before the league region list changed. Click to add the new teams (slotted in by score) and remove teams no longer in this region.';
-    b.textContent = `Region list changed: ${[d.add.length && `+${d.add.length} new`, d.drop.length && `−${d.drop.length} moved out`].filter(Boolean).join(', ')} · Sync`;
+    b.title = 'This list was saved before its team pool changed. Click to add the new teams (slotted in by score) and remove teams no longer in this pool.';
+    b.textContent = `${l.pool.type === 'region' ? 'Region' : 'District'} list changed: ${[d.add.length && `+${d.add.length} new`, d.drop.length && `−${d.drop.length} moved out`].filter(Boolean).join(', ')} · Sync`;
     b.onclick = () => syncRoster(l);
     $('#listMeta').append(' ', b);
   }
@@ -708,9 +708,17 @@ function renderListMeta() {
 
 // Region lists saved before the league sheet changed can hold teams that moved
 // regions or miss teams that moved in. Picked teams are never dropped.
+// The current roster for a list's pool: league-sheet regions, or TBA's 2027 district rosters.
+function poolRoster(l) {
+  if (l.pool?.type === 'region') return REGION_ROSTERS[l.pool.value] || null;
+  const m = l.pool?.type === 'district' && /^(\d{4})(\w+)$/.exec(String(l.pool.value));
+  if (!m || +m[1] !== REGION_YEAR) return null;
+  const teams = state.data.districts?.[m[2]]?.teams;
+  return teams?.length ? Object.fromEntries(teams.map((t) => [t, true])) : null;
+}
 function rosterDiff(l) {
-  if (l.pool?.type !== 'region' || !REGION_ROSTERS[l.pool.value]) return null;
-  const roster = REGION_ROSTERS[l.pool.value];
+  const roster = poolRoster(l);
+  if (!roster) return null;
   const inList = new Set(l.order);
   return {
     add: Object.keys(roster).map(Number).filter((t) => !inList.has(t)),
@@ -728,7 +736,7 @@ function syncRoster(l) {
     l.order.splice(i < 0 ? l.order.length : i, 0, t);
   }
   touch(l); recompute();
-  toast(`Synced to league region list: +${d.add.length}, −${d.drop.length}`);
+  toast(`Synced to the current ${l.pool.type === 'region' ? 'league region list' : 'district roster'}: +${d.add.length}, −${d.drop.length}`);
 }
 
 function metricCell(yr, metric) {
