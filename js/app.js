@@ -40,7 +40,11 @@ function emptyData() {
   return d;
 }
 function mergeScoring(s) {
-  return { ...clone(DEFAULT_SCORING), ...(s || {}), weights: { ...DEFAULT_SCORING.weights, ...(s?.weights || {}) } };
+  const m = { ...clone(DEFAULT_SCORING), ...(s || {}), weights: { ...DEFAULT_SCORING.weights, ...(s?.weights || {}) } };
+  // Dec 18: the recent-seasons default went from 1.5x to 2x. Move browsers still on the old default; keep custom values.
+  if (s && (s.defaultsV || 0) < 2 && s.recentWeight === 1.5) m.recentWeight = DEFAULT_SCORING.recentWeight;
+  m.defaultsV = 2;
+  return m;
 }
 
 const $ = (s, r = document) => r.querySelector(s);

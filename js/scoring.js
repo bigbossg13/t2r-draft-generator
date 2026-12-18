@@ -2,7 +2,7 @@
 //
 //   Shooter EPA     = mean Statbotics normalized EPA over even seasons (2024, 2026)
 //   Pick/place EPA  = mean normalized EPA over odd seasons (2023, 2025)
-//   (2025 & 2026 are weighted by recentWeight, default 1.5x, in these averages and in awards)
+//   (2025 & 2026 are weighted by recentWeight, default 2x, in these averages and in awards)
 //   Awards          = Impact 60 · Engineering Inspiration 45 · Technical 20 · Culture 5, summed over 2023–2026
 //                     and shown as the per-season average (total ÷ 4). Scaling doesn't change the min-max score.
 //   Desirability    = 0.50·norm(shooter) + 0.25·norm(pick/place) + 0.25·norm(awards)
@@ -16,7 +16,7 @@ export const DEFAULT_SCORING = {
   weights: { shooter: 50, pnp: 25, awards: 25, trend: 0, opr: 0 },
   trendThreshold: 0.5,
   fillMissing: false, // AutoRank leaves a team unscored if it lacks shooter, pick/place or award data
-  recentWeight: 1.5, // 2025 & 2026 count this many times as much as 2023 & 2024 (EPA averages, awards, OPR)
+  recentWeight: 2, // 2025 & 2026 count this many times as much as 2023 & 2024 (EPA averages, awards, OPR)
   epaSource: 'statbotics', // or 'match13' (Match 13 xP, from the snapshot)
   twoPlayMult: 1.5, // 2-Play teams (two regionals) score more fantasy points; their score is multiplied by this
 };
