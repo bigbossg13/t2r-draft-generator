@@ -555,6 +555,7 @@ function openList(id) {
   save(K.active, id);
   recompute();
   pollDraft();
+  autoLinkDraft(activeList());
   renderSavedLists();
 }
 
@@ -1098,6 +1099,34 @@ setInterval(() => { if (document.visibilityState === 'visible') pollDraft(); }, 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollDraft(); });
 
 let slffLeagues = null;
+const slffDraftLists = {}; // leagueId -> drafts (cached for the session)
+const currentSlffLeague = () => slffLeagues?.find((x) => x.is_active && /slff/i.test(x.short_name)) || null;
+
+// Region and 2027 district lists link themselves to the matching draft in the current SLFF league.
+// Unlinking sets l.slff = false, which stops this from re-linking that list.
+const autoLinkTried = new Set();
+async function autoLinkDraft(l) {
+  if (!l || l.slff !== undefined || autoLinkTried.has(l.id)) return;
+  if (!['region', 'district'].includes(l.pool?.type)) return;
+  autoLinkTried.add(l.id);
+  try {
+    slffLeagues ||= (await fetchLeagues()).sort((a, b) => b.is_active - a.is_active || b.season - a.season);
+    const lg = currentSlffLeague(); if (!lg) return;
+    if (l.pool.type === 'district' && !String(l.pool.value).startsWith(String(lg.season))) return;
+    const drafts = slffDraftLists[lg.id] ||= await fetchLeagueDrafts(lg.id);
+    const code = l.pool.type === 'district' ? String(l.pool.value).replace(/^\d{4}/, '') : '';
+    const names = l.pool.type === 'region' ? [l.pool.value] : [DISTRICT_NAMES[code], code];
+    const d = suggestDraft(drafts, names); if (!d) return;
+    const full = await fetchDraft(d.id);
+    state.slff[d.id] = { ...(state.slff[d.id] || {}), ...full };
+    const ours = +(Object.entries(full.teams).find(([, t]) => /t2r|tractor/i.test(`${t.short} ${t.name}`))?.[0] || 0) || null;
+    if (l.slff !== undefined || !state.lists[l.id]) return; // linked or deleted meanwhile
+    l.slff = { league: lg.id, draftId: d.id, draftName: d.draft_name, ourTeam: ours, auto: true };
+    touch(l);
+    if (activeList() === l) { renderList(); pollDraft(true); }
+    toast(`Following SLFF ${d.draft_name}: drafted teams are marked automatically`, { label: 'Unlink', fn: () => { l.slff = false; touch(l); renderList(); } });
+  } catch (e) { console.warn('SLFF auto-link failed', e); autoLinkTried.delete(l.id); }
+}
 async function openSlffDlg() {
   const l = activeList(); if (!l) return;
   const msg = $('#slffMsg');
@@ -1146,7 +1175,7 @@ $('#slffSave').onclick = () => {
 };
 $('#slffUnlink').onclick = () => {
   const l = activeList(); if (!l) return;
-  delete l.slff; touch(l); $('#slffDlg').close(); renderList(); toast('SLFF draft unlinked');
+  l.slff = false; touch(l); $('#slffDlg').close(); renderList(); toast('SLFF draft unlinked. Link it again any time.');
 };
 $('#slffBtn').onclick = openSlffDlg;
 
@@ -1286,3 +1315,4 @@ renderList();
 initData();
 connectTeam();
 pollDraft(true);
+autoLinkDraft(activeList());

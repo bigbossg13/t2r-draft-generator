@@ -54,7 +54,7 @@ The snapshot build also pulls [Match 13](https://www.match13.com) xP ratings for
 
 ## Live SLFF drafts
 
-Click **Link SLFF draft** on a list to connect it to a draft on [slff.brennanbibic.com](https://slff.brennanbibic.com). The site guesses the draft from the list's region or district and picks out our team. While the list is open it checks the draft every 15 seconds (the API's recommended rate), strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. Drafted teams are skipped by the next-pick card and by Copy for Discord. The link is saved with the list (and shared on the team board); the picks themselves always come fresh from SLFF.
+Region lists and 2027 district lists link themselves to the matching draft on [slff.brennanbibic.com](https://slff.brennanbibic.com) when opened, with our team picked out (or use **Link SLFF draft** to choose one; **Unlink** keeps a list unlinked). While the list is open it checks the draft every 15 seconds (the API's recommended rate), strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. Drafted teams are skipped by the next-pick card and by Copy for Discord. The link is saved with the list (and shared on the team board); the picks themselves always come fresh from SLFF.
 
 ## Team board (shared lists)
 
