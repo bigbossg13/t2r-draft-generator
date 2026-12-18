@@ -14,6 +14,8 @@ const K = {
 const load = (k, fb) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('save failed', k, e); return false; } };
 const clone = (o) => JSON.parse(JSON.stringify(o));
+// UI prefs persist, except the search box, which is for this visit only.
+const saveUi = () => { const { search, ...rest } = state.ui; save(K.ui, rest); };
 
 /* ---------------- state ---------------- */
 const state = {
@@ -27,7 +29,7 @@ const state = {
   slff: {}, // draftId -> live draft state from slff.brennanbibic.com (not saved)
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
-  ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}) },
+  ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}), search: '' }, // search is never restored
   rows: new Map(),
   busy: false,
 };
@@ -353,12 +355,12 @@ function scoringChanged() {
   if (l) $('#genMsg').textContent = 'Scores updated. Use “Re-rank open list” to re-sort it.';
 }
 
-$('#poolType').onchange = () => { state.ui.poolType = $('#poolType').value; save(K.ui, state.ui); syncPoolFields(); };
-$('#eventKey').oninput = () => { state.ui.eventKey = $('#eventKey').value; save(K.ui, state.ui); };
-$('#regionSel').onchange = (e) => { state.ui.region = e.target.value; save(K.ui, state.ui); renderRegionHint(); };
-$('#districtSel').onchange = (e) => { state.ui.district = e.target.value; save(K.ui, state.ui); };
-$('#districtYear').onchange = (e) => { state.ui.districtYear = +e.target.value; save(K.ui, state.ui); renderDistricts(); };
-$('#pasteTeams').oninput = () => { state.ui.pasteTeams = $('#pasteTeams').value; save(K.ui, state.ui); };
+$('#poolType').onchange = () => { state.ui.poolType = $('#poolType').value; saveUi(); syncPoolFields(); };
+$('#eventKey').oninput = () => { state.ui.eventKey = $('#eventKey').value; saveUi(); };
+$('#regionSel').onchange = (e) => { state.ui.region = e.target.value; saveUi(); renderRegionHint(); };
+$('#districtSel').onchange = (e) => { state.ui.district = e.target.value; saveUi(); };
+$('#districtYear').onchange = (e) => { state.ui.districtYear = +e.target.value; saveUi(); renderDistricts(); };
+$('#pasteTeams').oninput = () => { state.ui.pasteTeams = $('#pasteTeams').value; saveUi(); };
 $('#presets').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
   state.scoring.weights = { ...state.scoring.weights, trend: 0, opr: 0, ...PRESETS[b.dataset.v].weights };
@@ -578,8 +580,8 @@ $('#deleteBtn').onclick = () => {
   persistLists(); recompute(); toast('List deleted');
 };
 $('#doubleMode').onchange = (e) => { const l = activeList(); if (!l) return; l.doubleMode = e.target.checked; touch(l); renderList(); };
-$('#hidePicked').onchange = (e) => { state.ui.hidePicked = e.target.checked; save(K.ui, state.ui); renderList(); };
-$('#metric').onchange = (e) => { state.ui.metric = e.target.value; save(K.ui, state.ui); renderList(); };
+$('#hidePicked').onchange = (e) => { state.ui.hidePicked = e.target.checked; saveUi(); renderList(); };
+$('#metric').onchange = (e) => { state.ui.metric = e.target.value; saveUi(); renderList(); };
 $('#search').oninput = (e) => { state.ui.search = e.target.value.trim().toLowerCase(); renderList(); };
 $('#moreBtn').onclick = () => { state.ui.shown += 250; renderList(); };
 
@@ -613,9 +615,9 @@ function syncCopyOpts() {
 }
 $('#copyOptsBtn').onclick = (e) => { e.stopPropagation(); $('#copyOpts').classList.toggle('hidden'); };
 document.addEventListener('click', (e) => { if (!e.target.closest('.split')) $('#copyOpts').classList.add('hidden'); });
-$('#copySep').onchange = (e) => { state.ui.copySep = e.target.value; save(K.ui, state.ui); };
-$('#copyLimit').oninput = (e) => { state.ui.copyLimit = e.target.value; save(K.ui, state.ui); };
-$('#copyNumbered').onchange = (e) => { state.ui.copyNumbered = e.target.checked; save(K.ui, state.ui); };
+$('#copySep').onchange = (e) => { state.ui.copySep = e.target.value; saveUi(); };
+$('#copyLimit').oninput = (e) => { state.ui.copyLimit = e.target.value; saveUi(); };
+$('#copyNumbered').onchange = (e) => { state.ui.copyNumbered = e.target.checked; saveUi(); };
 $('#copyBtn').onclick = async () => {
   const l = activeList(); if (!l) return;
   let teams = l.order.filter((t) => !isGone(l, t));
@@ -809,6 +811,7 @@ function renderList() {
   if (l.notes) $('#notesBox').open = true;
   $('#doubleMode').checked = !!l.doubleMode;
   $('#hidePicked').checked = state.ui.hidePicked;
+  if (document.activeElement !== $('#search')) $('#search').value = state.ui.search;
   $('#metric').value = state.ui.metric;
   $('#undoBtn').disabled = !l.pickLog.length;
   $$('.picklist th.sortable').forEach((th) => {
@@ -851,7 +854,13 @@ function renderList() {
       <td class="c-pick"><button class="pick-btn ${pickCls}" data-pick="${t}"${dp ? ` title="Drafted on SLFF by ${esc(slffTeam(l, dp[0].by).name)}"` : ''}>${pickLabel}</button></td>
     </tr>`;
   }).join('');
-  $('#tbody').innerHTML = html || `<tr><td colspan="13" class="na" style="text-align:center;padding:28px">No teams match.</td></tr>`;
+  const why = q ? `No teams match “${esc(q)}”. <button class="ghost sm" id="clearSearch">Clear search</button>`
+    : state.ui.hidePicked && l.order.length ? `Every team on this list is picked. <button class="ghost sm" id="showPicked">Show picked teams</button>`
+    : 'This list has no teams.';
+  $('#tbody').innerHTML = html || `<tr><td colspan="13" class="na" style="text-align:center;padding:28px">${why}</td></tr>`;
+  const clearBtn = $('#clearSearch'), showBtn = $('#showPicked');
+  if (clearBtn) clearBtn.onclick = () => { state.ui.search = ''; $('#search').value = ''; renderList(); };
+  if (showBtn) showBtn.onclick = () => { state.ui.hidePicked = false; saveUi(); renderList(); };
   $('#moreBtn').classList.toggle('hidden', visible.length <= state.ui.shown);
   $('#moreBtn').textContent = `Show more (${visible.length - state.ui.shown} hidden)`;
   if (drawerTeam != null) renderDrawer(drawerTeam);
@@ -1310,7 +1319,7 @@ $('#shareBtn').onclick = () => {
   toast('Shared to the team board');
 };
 $('#genToTeam').checked = state.ui.genToTeam !== false;
-$('#genToTeam').onchange = (e) => { state.ui.genToTeam = e.target.checked; save(K.ui, state.ui); };
+$('#genToTeam').onchange = (e) => { state.ui.genToTeam = e.target.checked; saveUi(); };
 window.addEventListener('beforeunload', (e) => { if (state.teamCtl?.hasPending()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------------- boot ---------------- */
