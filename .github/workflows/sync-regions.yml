@@ -1,0 +1,54 @@
+name: Sync regions from league sheet
+
+# Re-reads the Regions tab of the league Google Sheet every hour. If any team's region or
+# 1-Play/2-Play changed, it commits the new rosters (the commit message lists each change)
+# and redeploys the site. If the sheet looks broken (an empty region, a mass change), the run
+# fails without touching the site, and GitHub emails you about the failed run.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-regions
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Read the league sheet
+        run: |
+          set +e
+          CHANGES_FILE="$RUNNER_TEMP/changes.txt" node scripts/freeze-regions.mjs
+          code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::error title=League sheet looks broken::Regions were NOT updated. Check the Regions tab; the log above lists what looked wrong."
+            exit 1
+          fi
+          exit "$code"
+      - name: Commit and redeploy if anything changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet; then
+            echo "No roster changes." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          n=$(grep -c . "$RUNNER_TEMP/changes.txt")
+          { echo "### $n region change(s) from the league sheet"; sed 's/^/- /' "$RUNNER_TEMP/changes.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Sync region rosters from league sheet ($n change(s))" -m "$(cat "$RUNNER_TEMP/changes.txt")"
+          git push
+          # Pushes made with the workflow token don't trigger other workflows, so start the deploy directly.
+          gh workflow run pages.yml --ref main
