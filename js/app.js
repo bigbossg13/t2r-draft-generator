@@ -9,7 +9,7 @@ import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, sco
 const K = {
   data: 't2r.data.v1', settings: 't2r.settings', lists: 't2r.lists', active: 't2r.active',
   scoring: 't2r.scoring.v2', awards: 't2r.awards.v2', notes: 't2r.teamNotes', ui: 't2r.ui',
-  team: 't2r.team', teamCache: 't2r.teamCache',
+  team: 't2r.team', teamCache: 't2r.teamCache', slffDone: 't2r.slffDone',
 };
 const load = (k, fb) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('save failed', k, e); return false; } };
@@ -26,7 +26,7 @@ const state = {
   lists: { ...load(K.lists, {}), ...(load(K.team, null) ? load(K.teamCache, {}) : {}) },
   team: load(K.team, null), // { key, name } once joined
   teamCtl: null, teamOnline: false, teamPresence: [],
-  slff: {}, // draftId -> live draft state from slff.brennanbibic.com (not saved)
+  slff: { ...load(K.slffDone, {}) }, // draftId -> draft state from slff.brennanbibic.com; finished drafts are saved and never re-checked
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
   ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}), search: '' }, // search is never restored
@@ -1112,7 +1112,7 @@ function slffStrip(l) {
     ${head} <span class="sep">·</span> ${clock} <span class="sep">·</span> ${d.made}${d.total ? ` of ${d.total}` : ''} pick${d.made === 1 && !d.total ? '' : 's'}
     ${ours.length ? `<span class="sep">·</span> Ours: ${ours.join(', ')}` : ''}
     ${d.err ? `<span class="hint"> · ${esc(d.err)}</span>` : ''}
-    <button class="np-refresh" id="slffRefresh" title="Picks are checked every minute from 5 to 8 PM Pacific and hourly otherwise, while this list is open. Click to check now.">${slffUpdated(d)}</button></div>`;
+    ${slffDone(d) ? '<span class="np-refresh" style="cursor:default">draft finished</span>' : `<button class="np-refresh" id="slffRefresh" title="Picks are checked every minute from 5 to 8 PM Pacific and hourly otherwise, while this list is open. Click to check now.">${slffUpdated(d)}</button>`}</div>`;
 }
 
 let slffKeyRejected = false; // set on 401/403 so a bad key isn't retried every minute
@@ -1121,8 +1121,11 @@ const DRAFT_WINDOW = { start: 17, end: 20, tz: 'America/Los_Angeles' };
 const pacificHour = (t = new Date()) => +new Intl.DateTimeFormat('en-US', { timeZone: DRAFT_WINDOW.tz, hour: 'numeric', hourCycle: 'h23' }).format(t);
 const inDraftWindow = () => { const h = pacificHour(); return h >= DRAFT_WINDOW.start && h < DRAFT_WINDOW.end; };
 const slffUpdated = (d) => (d?.at ? `updated ${new Date(d.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${inDraftWindow() ? 'every minute' : 'hourly'}` : 'check now');
+// Closed or Finalized drafts can't change picks: save them once and never check SLFF for them again.
+const SLFF_DONE = new Set(['Closed', 'Finalized']);
+const slffDone = (d) => !!d?.teams && SLFF_DONE.has(d.status);
 async function pollDraft(full = false) {
-  const id = activeList()?.slff?.draftId; if (!id || !hasSlffKey() || slffKeyRejected || slffInflight.has(id)) return;
+  const id = activeList()?.slff?.draftId; if (!id || slffDone(state.slff[id]) || !hasSlffKey() || slffKeyRejected || slffInflight.has(id)) return;
   slffInflight.add(id); slffLastTry[id] = Date.now();
   try { await pollDraftNow(id, full); } finally { slffInflight.delete(id); }
 }
@@ -1135,6 +1138,7 @@ async function pollDraftNow(id, full) {
     if (full || !cur?.teams) { const [dr, st] = await Promise.all([fetchDraft(id), fetchDraftStatus(id)]); next = { ...dr, ...st }; }
     else next = { ...cur, ...(await fetchDraftStatus(id)) };
     state.slff[id] = { ...next, err: null };
+    if (slffDone(state.slff[id])) save(K.slffDone, Object.fromEntries(Object.entries(state.slff).filter(([, v]) => slffDone(v))));
     if (sig(next) !== sig(cur) || cur?.err || !cur?.teams) {
       if (!drag && activeList()?.slff?.draftId === id) renderList();
     } else { const rb = $('#slffRefresh'); if (rb) rb.textContent = slffUpdated(state.slff[id]); }
