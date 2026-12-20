@@ -1112,13 +1112,22 @@ function slffStrip(l) {
     ${head} <span class="sep">·</span> ${clock} <span class="sep">·</span> ${d.made}${d.total ? ` of ${d.total}` : ''} pick${d.made === 1 && !d.total ? '' : 's'}
     ${ours.length ? `<span class="sep">·</span> Ours: ${ours.join(', ')}` : ''}
     ${d.err ? `<span class="hint"> · ${esc(d.err)}</span>` : ''}
-    <button class="np-refresh" id="slffRefresh" title="Picks are checked once a minute while this list is open. Click to check now.">${slffUpdated(d)}</button></div>`;
+    <button class="np-refresh" id="slffRefresh" title="Picks are checked every minute from 5 to 8 PM Pacific and hourly otherwise, while this list is open. Click to check now.">${slffUpdated(d)}</button></div>`;
 }
 
 let slffKeyRejected = false; // set on 401/403 so a bad key isn't retried every minute
-const slffUpdated = (d) => (d?.at ? `updated ${new Date(d.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'check now');
+// Draft window: SLFF is checked every minute from 5 to 8 PM Pacific, and hourly the rest of the day.
+const DRAFT_WINDOW = { start: 17, end: 20, tz: 'America/Los_Angeles' };
+const pacificHour = (t = new Date()) => +new Intl.DateTimeFormat('en-US', { timeZone: DRAFT_WINDOW.tz, hour: 'numeric', hourCycle: 'h23' }).format(t);
+const inDraftWindow = () => { const h = pacificHour(); return h >= DRAFT_WINDOW.start && h < DRAFT_WINDOW.end; };
+const slffUpdated = (d) => (d?.at ? `updated ${new Date(d.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${inDraftWindow() ? 'every minute' : 'hourly'}` : 'check now');
 async function pollDraft(full = false) {
-  const id = activeList()?.slff?.draftId; if (!id || !hasSlffKey() || slffKeyRejected) return;
+  const id = activeList()?.slff?.draftId; if (!id || !hasSlffKey() || slffKeyRejected || slffInflight.has(id)) return;
+  slffInflight.add(id); slffLastTry[id] = Date.now();
+  try { await pollDraftNow(id, full); } finally { slffInflight.delete(id); }
+}
+const slffInflight = new Set(), slffLastTry = {};
+async function pollDraftNow(id, full) {
   const cur = state.slff[id];
   const sig = (x) => x && `${x.status}|${x.made}|${x.total}|${x.current?.pick_number}|${x.current?.team_id}|${JSON.stringify(x.picks)}`;
   try {
@@ -1135,8 +1144,8 @@ async function pollDraft(full = false) {
     if (!drag && activeList()?.slff?.draftId === id) renderNextPick(activeList());
   }
 }
-// Once a minute while the tab is visible (deadlines are hours long); also when you come back to the tab.
-const slffStale = () => Date.now() - (state.slff[activeList()?.slff?.draftId]?.at || 0) > 50000;
+// The tab checks every minute; a draft is re-fetched once its data is older than the current interval.
+const slffStale = () => Date.now() - (slffLastTry[activeList()?.slff?.draftId] || 0) > (inDraftWindow() ? 50e3 : 3590e3);
 setInterval(() => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); });
 

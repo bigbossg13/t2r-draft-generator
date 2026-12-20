@@ -56,7 +56,7 @@ The snapshot build also pulls [Match 13](https://www.match13.com) xP ratings for
 
 The SLFF API needs a free key (message Brennan on the Fantasy First Discord). Each person pastes it into **Settings → SLFF API key**; it stays in their browser and is never committed. Without a key the site makes no SLFF requests.
 
-Region lists and 2027 district lists link themselves to the matching draft on [slff.brennanbibic.com](https://slff.brennanbibic.com) when opened, with our team picked out (or use **Link SLFF draft** to choose one; **Unlink** keeps a list unlinked). While the list is open it checks the draft once a minute (click "updated …" in the draft bar to check right away), strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. Drafted teams are skipped by the next-pick card and by Copy for Discord. The link is saved with the list (and shared on the team board); the picks themselves always come fresh from SLFF.
+Region lists and 2027 district lists link themselves to the matching draft on [slff.brennanbibic.com](https://slff.brennanbibic.com) when opened, with our team picked out (or use **Link SLFF draft** to choose one; **Unlink** keeps a list unlinked). While the list is open it checks the draft every minute from 5 to 8 PM Pacific and hourly the rest of the day (click "updated …" in the draft bar to check right away), strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. Drafted teams are skipped by the next-pick card and by Copy for Discord. The link is saved with the list (and shared on the team board); the picks themselves always come fresh from SLFF.
 
 ## Team board (shared lists)
 
