@@ -299,6 +299,15 @@
         <button type="button" class="ghost" id="testKeyBtn">Test key</button>
         <span class="hint" id="keyMsg"></span>
       </div>
+      <label class="field" style="margin-top:16px">
+        <span>SLFF API key <em class="hint">for live draft picks</em></span>
+        <input id="slffKey" type="password" autocomplete="off" placeholder="slff_…" />
+      </label>
+      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Stored only in this browser; never put it in the repo. Picks are checked once a minute while a linked list is open.</p>
+      <div class="row-gap">
+        <button type="button" class="ghost" id="testSlffBtn">Test key</button>
+        <span class="hint" id="slffKeyMsg"></span>
+      </div>
       <div class="dlg-actions">
         <button value="cancel" class="ghost">Close</button>
         <button value="ok" class="primary" id="saveKeyBtn">Save</button>

@@ -1,7 +1,7 @@
 import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
 import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
 import { REGION_ROSTERS } from './region-rosters.js?v=__BUILD__';
-import { fetchLeagues, fetchLeagueDrafts, fetchDraft, fetchDraftStatus, suggestDraft } from './slff.js?v=__BUILD__';
+import { fetchLeagues, fetchLeagueDrafts, fetchDraft, fetchDraftStatus, suggestDraft, setSlffKey, hasSlffKey } from './slff.js?v=__BUILD__';
 import { hashPasscode, boardExists, createBoard, startSync } from './team.js?v=__BUILD__';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
@@ -20,7 +20,7 @@ const saveUi = () => { const { search, ...rest } = state.ui; save(K.ui, rest); }
 /* ---------------- state ---------------- */
 const state = {
   data: emptyData(),
-  settings: load(K.settings, { tbaKey: '', theme: null }),
+  settings: { tbaKey: '', slffKey: '', theme: null, ...load(K.settings, {}) },
   scoring: mergeScoring(load(K.scoring, null)),
   awards: load(K.awards, null) || clone(DEFAULT_AWARDS),
   lists: { ...load(K.lists, {}), ...(load(K.team, null) ? load(K.teamCache, {}) : {}) },
@@ -229,17 +229,30 @@ $('#refreshEpaBtn').onclick = () => refreshEpa(true);
 $('#loadTbaBtn').onclick = () => loadTba();
 
 /* ---------------- settings ---------------- */
-function openSettings() { $('#tbaKey').value = state.settings.tbaKey || ''; $('#keyMsg').textContent = ''; $('#settingsDlg').showModal(); }
+function openSettings() { $('#tbaKey').value = state.settings.tbaKey || ''; $('#slffKey').value = state.settings.slffKey || ''; $('#keyMsg').textContent = ''; $('#slffKeyMsg').textContent = ''; $('#settingsDlg').showModal(); }
 $('#settingsBtn').onclick = openSettings;
 $('#testKeyBtn').onclick = async () => {
   $('#keyMsg').textContent = 'Testing…';
   try { await validateTbaKey($('#tbaKey').value.trim()); $('#keyMsg').textContent = 'Key works ✓'; }
   catch (e) { $('#keyMsg').textContent = e.message; }
 };
+$('#testSlffBtn').onclick = async () => {
+  const k = $('#slffKey').value.trim(); if (!k) { $('#slffKeyMsg').textContent = 'Paste a key first.'; return; }
+  $('#slffKeyMsg').textContent = 'Testing…';
+  const before = state.settings.slffKey;
+  setSlffKey(k);
+  try { await fetchLeagues(); $('#slffKeyMsg').textContent = 'Key works ✓'; }
+  catch (e) { $('#slffKeyMsg').textContent = e.message; }
+  finally { setSlffKey(before); }
+};
 $('#saveKeyBtn').onclick = () => {
+  const slffChanged = $('#slffKey').value.trim() !== (state.settings.slffKey || '');
   state.settings.tbaKey = $('#tbaKey').value.trim();
+  state.settings.slffKey = $('#slffKey').value.trim();
   save(K.settings, state.settings);
-  toast(state.settings.tbaKey ? 'TBA key saved' : 'TBA key cleared');
+  setSlffKey(state.settings.slffKey);
+  if (slffChanged) { slffKeyRejected = false; autoLinkTried.clear(); slffLeagues = null; for (const k of Object.keys(state.slff)) state.slff[k] = { ...state.slff[k], err: null }; if (state.settings.slffKey) { pollDraft(true); autoLinkDraft(activeList()); } renderList(); }
+  toast(slffChanged ? (state.settings.slffKey ? 'SLFF key saved: live picks are on' : 'SLFF key cleared') : state.settings.tbaKey ? 'TBA key saved' : 'TBA key cleared');
   if (state.settings.tbaKey && !hasTba(state.data)) setTimeout(() => { renderDataSummary(); $('#dataDlg').showModal(); }, 200);
 };
 
@@ -797,6 +810,8 @@ function renderNextPick(l) {
 }
 $('#nextPick').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'slffRefresh') { b.textContent = 'checking…'; pollDraft(); return; }
+  if (b.dataset.settings) { openSettings(); $('#slffKey').focus(); return; }
   if (b.dataset.pick) togglePick(+b.dataset.pick);
   else if (b.dataset.open) openDrawer(+b.dataset.open);
   else if (b.dataset.copy) {
@@ -1084,6 +1099,7 @@ function slffStrip(l) {
   if (!l.slff) return '';
   const d = state.slff[l.slff.draftId];
   const head = `<a href="https://slff.brennanbibic.com/drafts/${l.slff.draftId}" target="_blank" rel="noopener">${esc(l.slff.draftName || 'SLFF draft')}</a>`;
+  if (!hasSlffKey()) return `<div class="np-draft">${head} <span class="sep">·</span> Live picks need an SLFF API key. <button class="np-refresh" data-settings="1" style="float:none">Add it in Settings</button></div>`;
   if (!d?.teams) return `<div class="np-draft">${head} <span class="hint">${d?.err ? esc(d.err) : 'Loading picks…'}</span></div>`;
   const ours = Object.entries(d.picks).filter(([, ps]) => ps.some((p) => p.by === l.slff.ourTeam)).map(([t]) => t);
   let clock = '';
@@ -1095,11 +1111,14 @@ function slffStrip(l) {
   return `<div class="np-draft${d.current?.team_id === l.slff.ourTeam ? ' me' : ''}">
     ${head} <span class="sep">·</span> ${clock} <span class="sep">·</span> ${d.made}${d.total ? ` of ${d.total}` : ''} pick${d.made === 1 && !d.total ? '' : 's'}
     ${ours.length ? `<span class="sep">·</span> Ours: ${ours.join(', ')}` : ''}
-    ${d.err ? `<span class="hint"> · ${esc(d.err)}</span>` : ''}</div>`;
+    ${d.err ? `<span class="hint"> · ${esc(d.err)}</span>` : ''}
+    <button class="np-refresh" id="slffRefresh" title="Picks are checked once a minute while this list is open. Click to check now.">${slffUpdated(d)}</button></div>`;
 }
 
+let slffKeyRejected = false; // set on 401/403 so a bad key isn't retried every minute
+const slffUpdated = (d) => (d?.at ? `updated ${new Date(d.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'check now');
 async function pollDraft(full = false) {
-  const id = activeList()?.slff?.draftId; if (!id) return;
+  const id = activeList()?.slff?.draftId; if (!id || !hasSlffKey() || slffKeyRejected) return;
   const cur = state.slff[id];
   const sig = (x) => x && `${x.status}|${x.made}|${x.total}|${x.current?.pick_number}|${x.current?.team_id}|${JSON.stringify(x.picks)}`;
   try {
@@ -1108,16 +1127,18 @@ async function pollDraft(full = false) {
     else next = { ...cur, ...(await fetchDraftStatus(id)) };
     state.slff[id] = { ...next, err: null };
     if (sig(next) !== sig(cur) || cur?.err || !cur?.teams) {
-      if (cur?.teams && next.made > cur.made) toast(`SLFF: ${next.made - cur.made} new pick${next.made - cur.made > 1 ? 's' : ''}`);
       if (!drag && activeList()?.slff?.draftId === id) renderList();
-    }
+    } else { const rb = $('#slffRefresh'); if (rb) rb.textContent = slffUpdated(state.slff[id]); }
   } catch (e) {
     state.slff[id] = { ...(cur || {}), err: e.message };
+    if (e.noKey) slffKeyRejected = true;
     if (!drag && activeList()?.slff?.draftId === id) renderNextPick(activeList());
   }
 }
-setInterval(() => { if (document.visibilityState === 'visible') pollDraft(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollDraft(); });
+// Once a minute while the tab is visible (deadlines are hours long); also when you come back to the tab.
+const slffStale = () => Date.now() - (state.slff[activeList()?.slff?.draftId]?.at || 0) > 50000;
+setInterval(() => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); });
 
 let slffLeagues = null;
 const slffDraftLists = {}; // leagueId -> drafts (cached for the session)
@@ -1127,7 +1148,7 @@ const currentSlffLeague = () => slffLeagues?.find((x) => x.is_active && /slff/i.
 // Unlinking sets l.slff = false, which stops this from re-linking that list.
 const autoLinkTried = new Set();
 async function autoLinkDraft(l) {
-  if (!l || l.slff !== undefined || autoLinkTried.has(l.id)) return;
+  if (!l || l.slff !== undefined || autoLinkTried.has(l.id) || !hasSlffKey()) return;
   if (!['region', 'district'].includes(l.pool?.type)) return;
   autoLinkTried.add(l.id);
   try {
@@ -1151,6 +1172,7 @@ async function autoLinkDraft(l) {
 async function openSlffDlg() {
   const l = activeList(); if (!l) return;
   const msg = $('#slffMsg');
+  if (!hasSlffKey()) { openSettings(); $('#slffKeyMsg').textContent = 'Add an SLFF API key first, then link the draft.'; $('#slffKey').focus(); return; }
   msg.textContent = 'Loading leagues…';
   $('#slffUnlink').classList.toggle('hidden', !l.slff);
   $('#slffSave').textContent = l.slff ? 'Save' : 'Link';
@@ -1327,6 +1349,7 @@ $('#genToTeam').onchange = (e) => { state.ui.genToTeam = e.target.checked; saveU
 window.addEventListener('beforeunload', (e) => { if (state.teamCtl?.hasPending()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------------- boot ---------------- */
+setSlffKey(state.settings.slffKey);
 applyTheme();
 renderGenerator();
 renderRegions();

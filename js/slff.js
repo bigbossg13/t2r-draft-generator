@@ -1,9 +1,17 @@
-// Live picks from the SLFF draft site (slff.brennanbibic.com, public API, CORS open).
-// The full draft (team names) is fetched once; /api/draft-status/{id} is polled for picks.
+// Live picks from the SLFF draft site (slff.brennanbibic.com). Since Dec 2026 every request needs
+// a free API key (ask Brennan on the Fantasy First Discord), sent as X-API-Key. The key is kept only
+// in each person's browser (Settings), never in the repo. The full draft (team names) is fetched
+// once; /api/draft-status/{id} is polled for picks.
 const BASE = 'https://slff.brennanbibic.com/api';
+let KEY = '';
+export const setSlffKey = (k) => { KEY = (k || '').trim(); };
+export const hasSlffKey = () => !!KEY;
 
 async function get(path) {
-  const res = await fetch(`${BASE}${path}`);
+  if (!KEY) throw Object.assign(new Error('SLFF needs an API key. Add it in Settings.'), { noKey: true });
+  const res = await fetch(`${BASE}${path}`, { headers: { 'X-API-Key': KEY } });
+  if (res.status === 401) throw Object.assign(new Error('SLFF didn\'t accept the API key. Check it in Settings.'), { noKey: true });
+  if (res.status === 403) throw Object.assign(new Error('This SLFF API key has been turned off. Ask Brennan for a new one.'), { noKey: true });
   if (res.status === 429) throw new Error('SLFF rate limit hit, retrying shortly');
   if (!res.ok) throw new Error(`SLFF returned ${res.status}`);
   return res.json();
