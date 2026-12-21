@@ -87,7 +87,7 @@ export function merge(base, mine, theirs) {
 }
 
 /* ---------- live sync ---------- */
-// h: { getList(id), onList(id, list|null, meta), onNote(team, text|null), onPresence(names), onStatus(online), onReady() }
+// h: { getList(id), onList(id, list|null, meta), onNote(team, text|null), onPresence(names), onSlffKey(key), onStatus(online), onReady() }
 export async function startSync(key, me, h) {
   const { db, d } = await sdk();
   const root = `boards/${key}`;
@@ -128,6 +128,8 @@ export async function startSync(key, me, h) {
     if (online) { d.onDisconnect(pres).remove(); d.set(pres, { name, at: d.serverTimestamp() }).catch(() => {}); }
   }));
   offs.push(d.onValue(R('presence'), (s) => h.onPresence(Object.values(s.val() || {}).map((p) => p.name || 'Someone'))));
+  // shared SLFF API key, so teammates get live picks without their own key
+  offs.push(d.onValue(R('meta/slffKey'), (s) => h.onSlffKey?.(typeof s.val() === 'string' ? s.val() : ''), () => h.onSlffKey?.('')));
 
   let ready = false;
   try {
@@ -177,6 +179,7 @@ export async function startSync(key, me, h) {
       clearTimeout(noteTimers.get(team));
       noteTimers.set(team, setTimeout(() => d.set(R(`notes/${team}`), text && text.trim() ? text.slice(0, 9000) : null).catch((e) => console.warn(e)), 400));
     },
+    setSlffKey: (k) => d.set(R('meta/slffKey'), (k || '').trim().slice(0, 200) || null).catch((e) => { throw friendly(e); }),
     setName(n) { name = n || 'Someone'; if (online) d.set(pres, { name, at: d.serverTimestamp() }).catch(() => {}); },
     hasPending: () => timers.size > 0 || busy.size > 0,
     get ready() { return ready; },

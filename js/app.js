@@ -25,7 +25,7 @@ const state = {
   awards: load(K.awards, null) || clone(DEFAULT_AWARDS),
   lists: { ...load(K.lists, {}), ...(load(K.team, null) ? load(K.teamCache, {}) : {}) },
   team: load(K.team, null), // { key, name } once joined
-  teamCtl: null, teamOnline: false, teamPresence: [],
+  teamCtl: null, teamOnline: false, teamPresence: [], teamSlffKey: '',
   slff: { ...load(K.slffDone, {}) }, // draftId -> draft state from slff.brennanbibic.com; finished drafts are saved and never re-checked
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
@@ -229,7 +229,23 @@ $('#refreshEpaBtn').onclick = () => refreshEpa(true);
 $('#loadTbaBtn').onclick = () => loadTba();
 
 /* ---------------- settings ---------------- */
-function openSettings() { $('#tbaKey').value = state.settings.tbaKey || ''; $('#slffKey').value = state.settings.slffKey || ''; $('#keyMsg').textContent = ''; $('#slffKeyMsg').textContent = ''; $('#settingsDlg').showModal(); }
+function openSettings() {
+  $('#tbaKey').value = state.settings.tbaKey || ''; $('#slffKey').value = state.settings.slffKey || ''; $('#keyMsg').textContent = ''; $('#slffKeyMsg').textContent = '';
+  renderSlffTeam();
+  $('#settingsDlg').showModal();
+}
+function renderSlffTeam() {
+  const on = !!state.teamCtl, has = !!state.teamSlffKey;
+  $('#slffShareWrap').classList.toggle('hidden', !on);
+  $('#slffShare').checked = on && !state.settings.slffKey;
+  $('#slffTeamRow').classList.toggle('hidden', !on || !has);
+  $('#slffTeamMsg').textContent = state.settings.slffKey ? 'The team board has a key too; this browser uses its own.' : "Using the team board's key ✓ Nothing to paste.";
+  $('#slffKey').placeholder = on && has ? "Using the team board's key" : 'slff_…';
+}
+$('#slffTeamRemove').onclick = async () => {
+  if (!state.teamCtl || !confirm('Remove the SLFF key from the team board? Teammates without their own key will lose live picks.')) return;
+  try { await state.teamCtl.setSlffKey(''); toast('Removed the key from the team board'); } catch (e) { toast(e.message); }
+};
 $('#settingsBtn').onclick = openSettings;
 $('#testKeyBtn').onclick = async () => {
   $('#keyMsg').textContent = 'Testing…';
@@ -239,22 +255,40 @@ $('#testKeyBtn').onclick = async () => {
 $('#testSlffBtn').onclick = async () => {
   const k = $('#slffKey').value.trim(); if (!k) { $('#slffKeyMsg').textContent = 'Paste a key first.'; return; }
   $('#slffKeyMsg').textContent = 'Testing…';
-  const before = state.settings.slffKey;
   setSlffKey(k);
   try { await fetchLeagues(); $('#slffKeyMsg').textContent = 'Key works ✓'; }
   catch (e) { $('#slffKeyMsg').textContent = e.message; }
-  finally { setSlffKey(before); }
+  finally { setSlffKey(slffKeyInUse || ''); }
 };
-$('#saveKeyBtn').onclick = () => {
-  const slffChanged = $('#slffKey').value.trim() !== (state.settings.slffKey || '');
+$('#saveKeyBtn').onclick = async () => {
+  const typed = $('#slffKey').value.trim();
+  const share = !!state.teamCtl && $('#slffShare').checked;
+  const before = state.settings.slffKey || '';
   state.settings.tbaKey = $('#tbaKey').value.trim();
-  state.settings.slffKey = $('#slffKey').value.trim();
+  let msg = state.settings.tbaKey ? 'TBA key saved' : 'TBA key cleared';
+  if (share && typed) {
+    try { await state.teamCtl.setSlffKey(typed); state.teamSlffKey = typed; state.settings.slffKey = ''; msg = 'SLFF key shared with the team board: live picks are on for everyone'; }
+    catch (e) { state.settings.slffKey = typed; msg = `Couldn't share the key (${e.message}); saved in this browser instead`; }
+  } else if (share && !typed && before) { state.settings.slffKey = ''; msg = state.teamSlffKey ? "Using the team board's SLFF key" : 'SLFF key cleared'; }
+  else if (!share) { state.settings.slffKey = typed; if (typed !== before) msg = typed ? 'SLFF key saved in this browser: live picks are on' : 'SLFF key cleared'; }
   save(K.settings, state.settings);
-  setSlffKey(state.settings.slffKey);
-  if (slffChanged) { slffKeyRejected = false; autoLinkTried.clear(); slffLeagues = null; for (const k of Object.keys(state.slff)) state.slff[k] = { ...state.slff[k], err: null }; if (state.settings.slffKey) { pollDraft(true); autoLinkDraft(activeList()); } renderList(); }
-  toast(slffChanged ? (state.settings.slffKey ? 'SLFF key saved: live picks are on' : 'SLFF key cleared') : state.settings.tbaKey ? 'TBA key saved' : 'TBA key cleared');
+  applySlffKey();
+  toast(msg);
   if (state.settings.tbaKey && !hasTba(state.data)) setTimeout(() => { renderDataSummary(); $('#dataDlg').showModal(); }, 200);
 };
+// Personal key wins; otherwise the team board's shared key.
+let slffKeyInUse = null;
+function applySlffKey() {
+  const k = state.settings.slffKey || state.teamSlffKey || '';
+  if (k === slffKeyInUse) return;
+  const first = slffKeyInUse === null;
+  slffKeyInUse = k; setSlffKey(k);
+  if (first) return; // boot: the normal startup poll handles it
+  slffKeyRejected = false; autoLinkTried.clear(); slffLeagues = null;
+  for (const id of Object.keys(state.slff)) state.slff[id] = { ...state.slff[id], err: null };
+  if (k) { pollDraft(true); autoLinkDraft(activeList()); }
+  renderList();
+}
 
 /* ---------------- generator controls ---------------- */
 const WEIGHT_LABELS = { shooter: 'Shooter EPA (even yrs)', pnp: 'Pick/place EPA (odd yrs)', awards: 'Awards', trend: 'EPA trend (extra)', opr: 'OPR (extra)' };
@@ -1099,7 +1133,7 @@ function slffStrip(l) {
   if (!l.slff) return '';
   const d = state.slff[l.slff.draftId];
   const head = `<a href="https://slff.brennanbibic.com/drafts/${l.slff.draftId}" target="_blank" rel="noopener">${esc(l.slff.draftName || 'SLFF draft')}</a>`;
-  if (!hasSlffKey()) return `<div class="np-draft">${head} <span class="sep">·</span> Live picks need an SLFF API key. <button class="np-refresh" data-settings="1" style="float:none">Add it in Settings</button></div>`;
+  if (!hasSlffKey()) return `<div class="np-draft">${head} <span class="sep">·</span> Live picks need an SLFF API key. ${state.team ? '' : 'Join the team board to use the shared key, or '}<button class="np-refresh" data-settings="1" style="float:none">add one in Settings</button></div>`;
   if (!d?.teams) return `<div class="np-draft">${head} <span class="hint">${d?.err ? esc(d.err) : 'Loading picks…'}</span></div>`;
   const ours = Object.entries(d.picks).filter(([, ps]) => ps.some((p) => p.by === l.slff.ourTeam)).map(([t]) => t);
   let clock = '';
@@ -1290,6 +1324,7 @@ async function connectTeam() {
         save(K.notes, state.notes); queueRender(true);
       },
       onPresence(names) { state.teamPresence = names; renderTeamRow(); },
+      onSlffKey(k) { state.teamSlffKey = k; applySlffKey(); if ($('#settingsDlg').open) renderSlffTeam(); },
       onStatus(online, err) { state.teamOnline = online; renderTeamRow(); if (err) toast(err); },
       onReady() {},
     });
@@ -1344,7 +1379,7 @@ $('#teamName2').onchange = (e) => {
 $('#teamLeaveBtn').onclick = () => {
   if (state.teamCtl?.hasPending() && !confirm('Some changes are still syncing. Leave anyway?')) return;
   if (!confirm('Leave the team board on this browser? Team lists stay on the board for everyone else; rejoin any time with the passcode.')) return;
-  state.teamCtl?.stop(); state.teamCtl = null; state.team = null; state.teamPresence = [];
+  state.teamCtl?.stop(); state.teamCtl = null; state.team = null; state.teamPresence = []; state.teamSlffKey = ''; applySlffKey();
   for (const [id, l] of Object.entries(state.lists)) if (l.team) delete state.lists[id];
   if (!state.lists[state.activeId]) state.activeId = Object.values(state.lists)[0]?.id || null;
   try { localStorage.removeItem(K.team); localStorage.removeItem(K.teamCache); } catch {}
@@ -1362,7 +1397,7 @@ $('#genToTeam').onchange = (e) => { state.ui.genToTeam = e.target.checked; saveU
 window.addEventListener('beforeunload', (e) => { if (state.teamCtl?.hasPending()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------------- boot ---------------- */
-setSlffKey(state.settings.slffKey);
+applySlffKey();
 applyTheme();
 renderGenerator();
 renderRegions();

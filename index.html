@@ -303,7 +303,12 @@
         <span>SLFF API key <em class="hint">for live draft picks</em></span>
         <input id="slffKey" type="password" autocomplete="off" placeholder="slff_…" />
       </label>
-      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Stored only in this browser; never put it in the repo. Picks are checked every minute from 5 to 8 PM Pacific (draft time) and hourly otherwise, while a linked list is open.</p>
+      <label class="check hidden" id="slffShareWrap"><input type="checkbox" id="slffShare" /> Share with the team board, so everyone who joins gets live picks</label>
+      <div class="row-gap hidden" id="slffTeamRow">
+        <span class="hint" id="slffTeamMsg"></span>
+        <button type="button" class="ghost" id="slffTeamRemove">Remove from team board</button>
+      </div>
+      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Shared keys live on the passcode-protected team board; unshared ones stay only in this browser. Never put it in the repo. Picks are checked every minute from 5 to 8 PM Pacific (draft time) and hourly otherwise, while a linked list is open.</p>
       <div class="row-gap">
         <button type="button" class="ghost" id="testSlffBtn">Test key</button>
         <span class="hint" id="slffKeyMsg"></span>
