@@ -19,8 +19,8 @@ Offseason Fantasy FIRST picklist generator for Tractor2Robotics. Static site, ma
 - **Team pools**: a 2027 SLFF region (Northeast, South, Central, Midwest, West/Pacific, Europe, Brazil). These come straight from the league sheet's Regions tab (each team in one region as a 1-Play or 2-Play), frozen in `js/region-rosters.js`. Re-sync after the sheet changes with `node scripts/freeze-regions.mjs`, an event roster (TBA event key, including offseason events), an FRC district (2027 rosters from TBA, or 2023–2026 rosters from Statbotics; you can also type a key like `2027fim` in the event box), pasted team numbers, or all teams active in 2026.
 - **Picklists**
   - Lists save automatically in your browser. You can rename, duplicate, or delete them, and back up or import them as JSON. Each list can be exported to CSV.
-  - Reorder teams by dragging, by typing a rank, or by sorting on a column (with undo).
-  - Mark teams as picked, and undo the last pick. In **double-picks mode** a team can be picked twice before it leaves the board.
+  - Reorder teams by dragging, by typing a rank, or by saving a column sort as the order (with undo).
+  - Mark teams as taken, and undo the last one. Clicking a column header sorts the view only; **Save this order** makes it the list's order. In **double-picks mode** a team can be picked twice before it leaves the board.
   - Notes for each list, plus notes for each team that carry across all lists.
   - **Copy for Discord** copies only the team numbers still available, in list order. Options: one per line, comma, or space; top N; numbered.
 

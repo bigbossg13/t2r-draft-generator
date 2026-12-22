@@ -14,8 +14,8 @@ const K = {
 const load = (k, fb) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { console.warn('save failed', k, e); return false; } };
 const clone = (o) => JSON.parse(JSON.stringify(o));
-// UI prefs persist, except the search box, which is for this visit only.
-const saveUi = () => { const { search, ...rest } = state.ui; save(K.ui, rest); };
+// UI prefs persist, except the search box and column sort, which are for this visit only.
+const saveUi = () => { const { search, sort, ...rest } = state.ui; save(K.ui, rest); };
 
 /* ---------------- state ---------------- */
 const state = {
@@ -29,13 +29,13 @@ const state = {
   slff: { ...load(K.slffDone, {}) }, // draftId -> draft state from slff.brennanbibic.com; finished drafts are saved and never re-checked
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
-  ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}), search: '' }, // search is never restored
+  ui: { search: '', hidePicked: false, metric: 'norm', shown: 250, sort: null, copySep: 'newline', copyLimit: '', copyNumbered: false, ...load(K.ui, {}), search: '', sort: null }, // search and sort are never restored
   rows: new Map(),
   busy: false,
 };
 
 function emptyData() {
-  const d = { info: {}, epa: {}, epaM13: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null, m13At: null } };
+  const d = { info: {}, epa: {}, epaM13: {}, opr: {}, awards: {}, districts: null, eventNames: {}, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null, m13At: null } };
   for (const y of YEARS) { d.epa[y] = {}; d.epaM13[y] = {}; d.opr[y] = {}; d.awards[y] = {}; }
   return d;
 }
@@ -96,6 +96,7 @@ function renderSourceSel() {
   sel.querySelector('option[value=match13]').disabled = !hasM13();
   sel.querySelector('option[value=match13]').textContent = hasM13() ? 'Match 13 xP' : 'Match 13 xP (not loaded yet)';
   sel.value = useM13() ? 'match13' : 'statbotics';
+  renderFormulaNow();
 }
 
 function persistData() {
@@ -125,6 +126,7 @@ async function initData() {
   if (m13Src?.epaM13) { for (const y of YEARS) d.epaM13[y] = m13Src.epaM13[y] || {}; d.meta.m13At = m13Src.meta.m13At; }
   const regSrc = pick(cached, snap, 'regionsAt');
   if (regSrc?.districts) { d.districts = regSrc.districts; d.meta.regionsAt = regSrc.meta.regionsAt; }
+  d.eventNames = snap?.eventNames || cached?.eventNames || {};
   state.data = d;
 
   const stale = !d.meta.epaAt || Date.now() - Date.parse(d.meta.epaAt) > 1000 * 60 * 60 * 24 * 3;
@@ -322,6 +324,7 @@ function renderGenerator() {
       <input type="range" min="0" max="100" step="5" value="${state.scoring.weights[k]}" data-w="${k}" />
     </div>`).join('');
   $$('#weightSliders input').forEach(setFill);
+  renderFormulaNow();
 }
 
 // District of a team in a given season (falls back to latest-known district for older cached data).
@@ -363,8 +366,10 @@ function renderRegions() {
 function renderRegionHint() {
   const r = $('#regionSel').value;
   const v = Object.values(REGION_ROSTERS[r] || {});
-  $('#regionHint').textContent = `League sheet · ${v.filter((e) => e[0] === 1).length} 1-Play + ${v.filter((e) => e[0] >= 2).length} 2-Play · regionals: ${REGIONS[r].join(', ')}`;
+  $('#regionHint').textContent = `League sheet · ${v.filter((e) => e[0] === 1).length} 1-Play + ${v.filter((e) => e[0] >= 2).length} 2-Play · regionals: ${REGIONS[r].map(eventName).join(', ')}`;
 }
+// "nybu" -> its regional's name when TBA has one, else the code.
+const eventName = (c) => state.data.eventNames?.[c] || c;
 
 function renderDistricts() {
   const year = +(state.ui.districtYear || REGION_YEAR);
@@ -399,11 +404,20 @@ function syncPoolFields() {
   $('#pasteField').classList.toggle('hidden', t !== 'paste');
 }
 
+// The collapsed Formula section says which formula is in use.
+function renderFormulaNow() {
+  const names = { t2r: 'T2R default', shooter: 'Shooter', pnp: 'Pick/place' }, d = DEFAULT_SCORING, sc = state.scoring;
+  const tweaked = sc.recentWeight !== d.recentWeight || sc.twoPlayMult !== d.twoPlayMult || !!sc.fillMissing !== !!d.fillMissing;
+  const ap = activePreset();
+  $('#formulaNow').textContent = `${names[ap] || 'custom'}${names[ap] && tweaked ? ', adjusted' : ''}${useM13() ? ' · Match 13' : ''}`;
+}
+
 function scoringChanged() {
   save(K.scoring, state.scoring);
   recompute();
   const l = activeList();
-  if (l) $('#genMsg').textContent = 'Scores updated. Use “Re-rank open list” to re-sort it.';
+  if (l) $('#rankMsg').textContent = 'Scores updated. “Re-rank open list” re-sorts it to match.';
+  renderFormulaNow();
 }
 
 $('#poolType').onchange = () => { state.ui.poolType = $('#poolType').value; saveUi(); syncPoolFields(); };
@@ -512,7 +526,7 @@ $('#generateBtn').onclick = async () => {
   } catch (e) {
     $('#genMsg').textContent = e.message;
   } finally {
-    btn.disabled = false; btn.textContent = 'Generate new list';
+    btn.disabled = false; btn.textContent = 'Generate list';
   }
 };
 
@@ -521,8 +535,8 @@ $('#rerankBtn').onclick = () => {
   const prev = [...l.order];
   const rows = rankRows(scoreTeams(l.order, ratingData(), state.scoring, state.awards, poolPlays(l.pool)));
   l.order = rows.map((r) => r.team);
-  touch(l); recompute();
-  $('#genMsg').textContent = '';
+  state.ui.sort = null; touch(l); recompute();
+  $('#rankMsg').textContent = '';
   toast('List re-ranked with current formula', { label: 'Undo', fn: () => { l.order = prev; touch(l); renderList(); } });
 };
 
@@ -610,7 +624,25 @@ function openList(id) {
   pollDraft();
   autoLinkDraft(activeList());
   renderSavedLists();
+  showSetup(false);
 }
+// Phones show either the open list or the setup panels; desktop always shows both.
+function showSetup(on, target) {
+  document.body.classList.toggle('setup-open', on);
+  if (on && target) $(target).scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0);
+  updatePinBar();
+}
+$('#navLists').onclick = () => showSetup(true);
+$('#navNew').onclick = () => showSetup(true, '#genCard');
+$('#navBack').onclick = () => showSetup(false);
+const closeMenu = () => { $('#moreMenu').classList.add('hidden'); $('#moreMenuBtn').setAttribute('aria-expanded', 'false'); };
+$('#moreMenuBtn').onclick = () => {
+  const open = !$('#moreMenu').classList.toggle('hidden');
+  $('#moreMenuBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('#moreMenu button').focus();
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('#moreMenuBtn')) closeMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#moreMenu').classList.contains('hidden')) { closeMenu(); $('#moreMenuBtn').focus(); } });
 
 $('#listName').oninput = (e) => { const l = activeList(); if (!l) return; l.name = e.target.value || 'Untitled list'; touch(l); };
 $('#listNotes').oninput = (e) => { const l = activeList(); if (!l) return; l.notes = e.target.value; touch(l); };
@@ -648,17 +680,26 @@ function togglePick(team) {
   const dp = draftPicks(l, team);
   if (dp && dp.length >= maxPicks(l)) return toast(`${team} was drafted by ${slffTeam(l, dp[0].by).short} on SLFF`);
   const c = pickCount(l, team);
-  if (c < maxPicks(l)) { l.picks[team] = c + 1; l.pickLog.push(team); }
+  if (c < maxPicks(l)) {
+    l.picks[team] = c + 1; l.pickLog.push(team);
+    toast(`${team} marked taken`, { label: 'Undo', fn: () => unpick(l, team) });
+  }
   else { delete l.picks[team]; l.pickLog = l.pickLog.filter((t) => t !== team); }
   touch(l); renderList();
 }
 $('#undoBtn').onclick = () => {
-  const l = activeList(); if (!l || !l.pickLog.length) return toast('No picks to undo');
-  const t = l.pickLog.pop();
+  const l = activeList(); if (!l || !l.pickLog.length) return toast('Nothing to undo');
+  const t = l.pickLog.at(-1);
+  unpick(l, t); toast(`${t} is available again`);
+};
+function unpick(l, t) {
+  const i = l.pickLog.lastIndexOf(t);
+  if (i < 0) return; // already undone
+  l.pickLog.splice(i, 1);
   l.picks[t] = (l.picks[t] || 1) - 1;
   if (!l.picks[t]) delete l.picks[t];
-  touch(l); renderList(); toast(`Un-picked ${t}`);
-};
+  touch(l); renderList();
+}
 
 /* ---------------- copy for discord ---------------- */
 function syncCopyOpts() {
@@ -737,7 +778,7 @@ function renderListMeta() {
   const l = activeList(); if (!l) return;
   const picked = l.order.filter((t) => isGone(l, t)).length;
   const poolLabel = l.pool?.type === 'region' ? `${l.pool.value} region ${REGION_YEAR}` : l.pool?.type === 'district' ? `District ${l.pool.value}` : l.pool?.type === 'event' ? `Event ${l.pool.value}` : l.pool?.type === 'all' ? 'All 2026 teams' : 'Custom pool';
-  $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} off the board · ${l.order.length - picked} available`;
+  $('#listMeta').textContent = `${poolLabel} · ${l.order.length} teams · ${picked} taken · ${l.order.length - picked} available`;
   if (l.team) {
     const tag = document.createElement('span');
     tag.className = 'team-tag'; tag.textContent = 'Team board';
@@ -824,20 +865,21 @@ function renderNextPick(l) {
   const box = $('#nextPick');
   const avail = l.order.filter((t) => !isGone(l, t));
   const strip = slffStrip(l);
-  if (!avail.length) { box.innerHTML = `${strip}<div class="np-done">Board cleared: every team on this list is picked.</div>`; return; }
+  renderPinBar(l, avail[0]);
+  if (!avail.length) { box.innerHTML = `${strip}<div class="np-done">Board cleared: every team on this list is taken.</div>`; return; }
   const t = avail[0], r = state.rows.get(t) || {};
   const rank = l.order.indexOf(t) + 1, c = pickCount(l, t);
   const twoPlay = l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2;
   const stat = (k, v, d = 0) => `<div class="np-stat"><div class="k">${k}</div><div class="v">${v == null ? '—' : fmt(v, d)}</div></div>`;
   box.innerHTML = `${strip}
     <div class="np-main">
-      <div class="np-label">Next best pick <span>#${rank} on this list${c ? ` · ${c} of 2 picked` : ''}</span></div>
+      <div class="np-label">Next best pick <span>#${rank} on this list${c ? ` · taken ${c} of 2` : ''}</span></div>
       <div class="np-team"><button class="np-num" data-open="${t}" title="Open team details">${t}</button>${twoPlay ? '<span class="chip np-chip">2-Play</span>' : ''}</div>
       <div class="np-name">${esc(r.name || '')}</div>
     </div>
-    <div class="np-stats">${stat('Score', r.score, 1)}${stat('Shooter', r.shooterEpa)}${stat('P&amp;P', r.pnpEpa)}${stat('Awards', r.awardAvg, 1)}</div>
+    <div class="np-stats">${stat('Score', r.score, 1)}${stat('Shooter', r.shooterEpa)}${stat('Pick/place', r.pnpEpa)}${stat('Awards', r.awardAvg, 1)}</div>
     <div class="np-actions">
-      <button class="primary" data-pick="${t}">${c ? 'Mark 2nd pick' : 'Mark picked'}</button>
+      <button class="primary" data-pick="${t}">${c ? 'Mark taken twice' : 'Mark taken'}</button>
       <button class="ghost" data-copy="${t}">Copy #</button>
     </div>
     ${avail.length > 1 ? `<div class="np-next"><span>Then</span>${avail.slice(1, 6).map((u) => `<button data-open="${u}" title="${esc(state.rows.get(u)?.name || '')}">${u}</button>`).join('')}</div>` : ''}`;
@@ -853,8 +895,35 @@ $('#nextPick').onclick = async (e) => {
   }
 };
 
+// Slim copy of the next-pick card, pinned under the top bar once the card scrolls away.
+function renderPinBar(l, t) {
+  const bar = $('#pinBar');
+  bar.dataset.empty = t ? '' : '1';
+  if (!t) return updatePinBar();
+  const d = l.slff && state.slff[l.slff.draftId], cur = d?.teams && d.current;
+  const me = cur && cur.team_id === l.slff.ourTeam;
+  const clock = !cur ? '' : me ? `<b class="np-clock-me">You're on the clock</b>` : `On the clock: <b>${esc(slffTeam(l, cur.team_id).short)}</b>`;
+  bar.classList.toggle('me', !!me);
+  bar.innerHTML = `<div class="pin-in"><span class="pin-k">Next</span><button class="pin-num" data-open="${t}" title="Open team details">${t}</button>
+    <span class="pin-name">${esc(state.rows.get(t)?.name || '')}</span><span class="pin-clock">${clock}</span>
+    <button class="primary" data-pick="${t}">${pickCount(l, t) ? 'Taken twice' : 'Mark taken'}</button></div>`;
+  updatePinBar();
+}
+function updatePinBar() {
+  const r = $('#nextPick').getBoundingClientRect();
+  $('#pinBar').classList.toggle('hidden', !activeList() || !!$('#pinBar').dataset.empty || !r.height || r.bottom > $('.topbar').offsetHeight);
+}
+addEventListener('scroll', updatePinBar, { passive: true });
+addEventListener('resize', updatePinBar);
+$('#pinBar').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.pick) togglePick(+b.dataset.pick); else openDrawer(+b.dataset.open);
+};
+
 function renderList() {
   const l = activeList();
+  document.body.classList.toggle('has-list', !!l);
+  if (!l) updatePinBar();
   $('#emptyState').classList.toggle('hidden', !!l);
   $('#listView').classList.toggle('hidden', !l);
   if (!l) return;
@@ -868,9 +937,17 @@ function renderList() {
   $('#metric').value = state.ui.metric;
   $('#undoBtn').disabled = !l.pickLog.length;
   $$('.picklist th.sortable').forEach((th) => {
-    th.classList.toggle('sorted', state.ui.sort?.key === th.dataset.sort);
-    th.classList.toggle('asc', state.ui.sort?.key === th.dataset.sort && state.ui.sort.dir === 1);
+    const on = state.ui.sort?.key === th.dataset.sort;
+    // Team numbers sort low to high first; every other column is best (highest) first.
+    const up = on && (state.ui.sort.dir === 1) !== (th.dataset.sort === 'team');
+    th.classList.toggle('sorted', on); th.classList.toggle('asc', up);
+    if (on) th.setAttribute('aria-sort', up ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
   });
+  renderSortBar();
+  const mult = state.scoring.twoPlayMult;
+  const boosted = l.pool?.type === 'region' && mult !== 1;
+  $('#scoreNote').textContent = boosted ? `Score is 0–100; 2-Play teams get ×${mult}, so they can top 100` : 'Score is 0–100 within this pool';
+  $('#scoreTh').title = $('#scoreNote').textContent;
   renderListMeta();
   renderNextPick(l);
 
@@ -884,6 +961,8 @@ function renderList() {
     }
     visible.push([t, i]);
   });
+  if (state.ui.sort) { const cmp = sortCmp(state.ui.sort); visible.sort((a, b) => cmp(a[0], b[0]) || a[1] - b[1]); }
+  $('#table').classList.toggle('view-sorted', !!state.ui.sort);
 
   const max = maxPicks(l);
   const html = visible.slice(0, state.ui.shown).map(([t, i]) => {
@@ -892,7 +971,7 @@ function renderList() {
     const cls = c >= max ? 'picked' : c > 0 ? 'half' : '';
     const dp = draftPicks(l, t);
     const ours = dp?.some((p) => p.by === l.slff.ourTeam);
-    const pickLabel = dp ? (ours ? 'Ours' : esc(slffTeam(l, dp[0].by).short)) + (dp[0].n ? ` · #${dp[0].n}` : '') : c === 0 ? 'Pick' : max === 2 ? `${c} of 2` : 'Picked';
+    const pickLabel = dp ? (ours ? 'Ours' : esc(slffTeam(l, dp[0].by).short)) + (dp[0].n ? ` · #${dp[0].n}` : '') : c === 0 ? 'Mark taken' : max === 2 ? `${c} of 2` : 'Taken';
     const pickCls = (c >= max ? 'full' : c > 0 ? 'p1' : '') + (dp ? ` drafted${ours ? ' ours' : ''}` : '');
     return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
@@ -908,7 +987,7 @@ function renderList() {
     </tr>`;
   }).join('');
   const why = q ? `No teams match “${esc(q)}”. <button class="ghost sm" id="clearSearch">Clear search</button>`
-    : state.ui.hidePicked && l.order.length ? `Every team on this list is picked. <button class="ghost sm" id="showPicked">Show picked teams</button>`
+    : state.ui.hidePicked && l.order.length ? `Every team on this list is taken. <button class="ghost sm" id="showPicked">Show taken teams</button>`
     : 'This list has no teams.';
   $('#tbody').innerHTML = html || `<tr><td colspan="13" class="na" style="text-align:center;padding:28px">${why}</td></tr>`;
   const clearBtn = $('#clearSearch'), showBtn = $('#showPicked');
@@ -958,7 +1037,7 @@ function editRank(span) {
 // Pointer-based drag & drop (mouse + touch)
 let drag = null;
 $('#tbody').addEventListener('pointerdown', (e) => {
-  const h = e.target.closest('.handle'); if (!h) return;
+  const h = e.target.closest('.handle'); if (!h || state.ui.sort) return;
   e.preventDefault();
   const row = h.closest('tr');
   drag = { row, team: +row.dataset.team, startY: e.clientY };
@@ -976,7 +1055,7 @@ document.addEventListener('pointermove', (e) => {
   if (before) { if (drag.row.nextSibling !== before) $('#tbody').insertBefore(drag.row, before); }
   else if ($('#tbody').lastElementChild !== drag.row) $('#tbody').appendChild(drag.row);
   // autoscroll
-  if (e.clientY < 70) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 50) window.scrollBy(0, 12);
+  if (e.clientY < 120) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 50) window.scrollBy(0, 12);
 });
 const endDrag = () => {
   if (!drag) return;
@@ -998,36 +1077,57 @@ const endDrag = () => {
 document.addEventListener('pointerup', endDrag);
 document.addEventListener('pointercancel', endDrag);
 
-// Sorting a list by a column (rewrites the list order; undo available)
+// Sorting by a column changes only what you see. The saved order (and so the next best pick,
+// Copy for Discord and teammates' lists) changes only with "Save this order".
 const SORTERS = {
   team: (r) => -r.team,
-  score: (r) => r.score ?? -1,
-  shooter: (r) => r.shooterEpa ?? -1,
-  pnp: (r) => r.pnpEpa ?? -1,
-  trend: (r) => r.trend ?? -9999,
-  opr: (r) => r.years[2026].opr ?? -999,
-  awards: (r) => r.awardAvg ?? 0,
-  ...Object.fromEntries(YEARS.map((y) => [`y${y}`, (r) => {
-    const yr = r.years[y];
-    const m = state.ui.metric;
-    const v = m === 'pct' ? yr.pct : m === 'norm' ? yr.norm : m === 'opr' ? yr.opr : yr.epa;
-    return v ?? -999;
-  }])),
+  score: (r) => r.score,
+  shooter: (r) => r.shooterEpa,
+  pnp: (r) => r.pnpEpa,
+  trend: (r) => r.trend,
+  opr: (r) => r.years[2026].opr,
+  awards: (r) => r.awardAvg || null,
+  ...Object.fromEntries(YEARS.map((y) => [`y${y}`, (r) => r.years[y][state.ui.metric]])),
 };
-$('#table thead').addEventListener('click', (e) => {
-  const th = e.target.closest('th.sortable'); if (!th) return;
-  const l = activeList(); if (!l) return;
-  const key = th.dataset.sort;
-  const dir = state.ui.sort?.key === key && state.ui.sort.dir === -1 ? 1 : -1;
-  state.ui.sort = { key, dir };
-  const prev = [...l.order];
-  const f = SORTERS[key];
-  l.order = [...l.order].sort((a, b) => {
-    const ra = state.rows.get(a), rb = state.rows.get(b);
-    return ((ra ? f(ra) : -9999) - (rb ? f(rb) : -9999)) * -dir || a - b;
-  });
-  touch(l); renderList();
-  toast(`List re-ordered by ${th.textContent.trim()}`, { label: 'Undo', fn: () => { l.order = prev; state.ui.sort = null; touch(l); renderList(); } });
+// dir -1 = best first. Teams with no value go last either way.
+function sortCmp({ key, dir }) {
+  const val = (t) => { const r = state.rows.get(t); return (r && SORTERS[key](r)) ?? null; };
+  return (a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null || y == null) return (x == null) - (y == null);
+    return (x - y) * dir;
+  };
+}
+const sortTh = () => $(`#table th[data-sort="${state.ui.sort.key}"]`);
+function renderSortBar() {
+  const bar = $('#sortBar'), on = !!state.ui.sort;
+  bar.classList.toggle('hidden', !on);
+  const html = on ? `<span>Sorted by <b>${esc(sortTh().textContent.trim())}</b>, just for viewing. # still shows your list order.</span>
+    <button class="ghost sm" id="sortClear">Back to list order</button><button class="ghost sm" id="sortSave">Save this order</button>` : '';
+  if (bar.dataset.html === html) return; // keep focus while the table re-renders
+  bar.dataset.html = html; bar.innerHTML = html;
+  if (!on) return;
+  $('#sortClear').onclick = () => { state.ui.sort = null; renderList(); };
+  $('#sortSave').onclick = () => {
+    const l = activeList(), prev = [...l.order], label = sortTh().textContent.trim(), cmp = sortCmp(state.ui.sort);
+    const pos = new Map(prev.map((t, i) => [t, i]));
+    l.order = [...prev].sort((a, b) => cmp(a, b) || pos.get(a) - pos.get(b));
+    state.ui.sort = null; touch(l); renderList();
+    toast(`List order saved by ${label}${l.team ? ' for the team' : ''}`, { label: 'Undo', fn: () => { l.order = prev; touch(l); renderList(); } });
+  };
+}
+// Click once for best first, again to reverse, a third time for list order.
+function sortBy(th) {
+  if (!activeList()) return;
+  const key = th.dataset.sort, cur = state.ui.sort?.key === key ? state.ui.sort.dir : 0;
+  state.ui.sort = cur === 0 ? { key, dir: -1 } : cur === -1 ? { key, dir: 1 } : null;
+  renderList();
+}
+$('#table thead').addEventListener('click', (e) => { const th = e.target.closest('th.sortable'); if (th) sortBy(th); });
+$$('#table th.sortable').forEach((th) => { th.tabIndex = 0; });
+$('#table thead').addEventListener('keydown', (e) => {
+  const th = e.target.closest('th.sortable');
+  if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sortBy(th); }
 });
 
 /* ---------------- team drawer ---------------- */
@@ -1078,7 +1178,7 @@ function renderDrawer(team) {
   $('#dTeam').textContent = `${team} · ${r.name}`;
   const loc = [r.state, r.country].filter(Boolean).join(', ');
   const evs27 = teamRegionEvents(team);
-  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.region} ${e.count}-Play${e.codes.length ? ` (${e.codes.join(', ')})` : ''}`).join('; ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
+  $('#dSub').textContent = [evs27.length ? `${REGION_YEAR}: ${evs27.map((e) => `${e.region} ${e.count}-Play${e.codes.length ? ` (${e.codes.map(eventName).join(', ')})` : ''}`).join('; ')}` : '', loc, r.rookie ? `Rookie ${r.rookie}` : '', r.district ? r.district.toUpperCase() : ''].filter(Boolean).join(' · ');
   const comp = (k, label) => !state.scoring.weights[k] && (k === 'trend' || k === 'opr') ? '' : `<div class="comp-bar"><span>${label}</span><span class="track"><i style="width:${r.comps[k] ?? 0}%"></i></span><b>${r.comps[k] == null ? '—' : fmt(r.comps[k], 0)}</b></div>`;
   const delta = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
   const ap = r.awardPts || {};
@@ -1094,7 +1194,7 @@ function renderDrawer(team) {
     </div>
     <div><h3>${useM13() ? "Normalized Match 13 xP" : "Normalized EPA"} trend</h3><div class="chart" id="chartWrap">${trendChart(r)}</div>
       <div class="legend" style="padding:6px 0 0"><span><span class="gt shooter"></span>Shooter season</span><span><span class="gt pnp"></span>Pick &amp; place season</span></div></div>
-    <div><h3>Score breakdown <span class="hint">(0–100 within this pool)</span></h3><div class="comp-bars">${comp('shooter', 'Shooter')}${comp('pnp', 'P&amp;P')}${comp('awards', 'Awards')}${comp('trend', 'Trend')}${comp('opr', 'OPR')}</div></div>
+    <div><h3>Score breakdown <span class="hint">(0–100 within this pool)</span></h3><div class="comp-bars">${comp('shooter', 'Shooter')}${comp('pnp', 'Pick/place')}${comp('awards', 'Awards')}${comp('trend', 'Trend')}${comp('opr', 'OPR')}</div></div>
     <div><h3>By season</h3>
       <table class="mini-table"><thead><tr><th>Season</th><th>Norm</th><th>EPA</th><th>Pct</th><th>Auto</th><th>Tele</th><th>End</th><th>Win%</th><th>Max OPR</th></tr></thead><tbody>
       ${YEARS.map((y) => { const yr = r.years[y]; return `<tr><td><span class="gt ${GAME_TYPES[y]}"></span>${y}</td><td>${yr.norm != null ? Math.round(yr.norm) : '—'}</td><td>${fmt(yr.epa)}</td><td>${yr.pct != null ? Math.round(yr.pct * 100) : '—'}</td><td>${fmt(yr.auto)}</td><td>${fmt(yr.teleop)}</td><td>${fmt(yr.endgame)}</td><td>${yr.winrate != null ? Math.round(yr.winrate * 100) : '—'}</td><td>${fmt(yr.opr)}</td></tr>`; }).join('')}

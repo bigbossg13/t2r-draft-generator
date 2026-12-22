@@ -3,8 +3,8 @@
 // If a source (Statbotics, TBA) is down, that part is copied from the previous snapshot instead,
 // so a bad day for an API never ships a site without data.
 import { writeFile, mkdir, readFile } from 'node:fs/promises';
-import { YEARS, fetchStatboticsYear, fetchMatch13Year, fetchTbaYear, fetchDistrictRosters } from '../js/api.js';
-import { REGION_YEAR } from '../js/regions.js';
+import { YEARS, fetchStatboticsYear, fetchMatch13Year, fetchTbaYear, fetchDistrictRosters, fetchEventNames } from '../js/api.js';
+import { REGION_YEAR, REGIONS } from '../js/regions.js';
 
 let prev = null;
 if (process.argv[2]) {
@@ -87,12 +87,18 @@ if (key) {
     console.log(`TBA district rosters failed: ${e.message}`);
     keep('district rosters', ['districts'], ['regionsAt']);
   }
+  try {
+    out.eventNames = await fetchEventNames(REGION_YEAR, key);
+    const codes = Object.values(REGIONS).flat(), missing = codes.filter((c) => !out.eventNames[c]);
+    console.log(`Event names: ${Object.keys(out.eventNames).length}${missing.length ? `; no name for ${missing.join(', ')}` : ''}`);
+  } catch (e) { console.log(`TBA event names failed: ${e.message}`); }
 } else {
   console.log('TBA_KEY not set — keeping previous OPR, awards and district rosters if any.');
   keep('OPR & awards', ['opr', 'awards'], ['tbaAt', 'tbaYears']);
   keep('district rosters', ['districts'], ['regionsAt']);
 }
 
+if (!out.eventNames && prev?.eventNames) out.eventNames = prev.eventNames;
 if (!out.meta.epaAt) { console.error('No EPA data at all — not writing a snapshot.'); process.exit(1); }
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/snapshot.json', import.meta.url), JSON.stringify(out));

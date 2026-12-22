@@ -7,10 +7,10 @@
   --surface-3: #edf1f1;
   --border: #dfe6e5;
   --text: #1d2a2c;
-  --text-2: #5c6d70;
-  --text-3: #8a989a;
-  --accent: #4f8f8b;
-  --accent-strong: #3c7773;
+  --text-2: #4a5a5d;
+  --text-3: #5b6c6f;
+  --accent: #3c7773;
+  --accent-strong: #2f625e;
   --accent-soft: #e2efed;
   --accent-ink: #ffffff;
   --danger: #b4555a;
@@ -18,7 +18,7 @@
   --pnp: #00b894;
   --heat: 79, 143, 139; /* rgb of sequential tint */
   --picked: #f3efe6;
-  --picked-ink: #8a7a55;
+  --picked-ink: #75663f;
   --half: #eef4fb;
   --shadow: 0 1px 2px rgba(20, 40, 40, .04), 0 8px 24px rgba(20, 40, 40, .06);
   --radius: 14px;
@@ -35,7 +35,7 @@
     --border: #2a3538;
     --text: #e3ebea;
     --text-2: #9fb0b1;
-    --text-3: #6f8183;
+    --text-3: #8b9c9e;
     --accent: #79b8b2;
     --accent-strong: #93cbc5;
     --accent-soft: #1f3331;
@@ -60,7 +60,7 @@
   --border: #2a3538;
   --text: #e3ebea;
   --text-2: #9fb0b1;
-  --text-3: #6f8183;
+  --text-3: #8b9c9e;
   --accent: #79b8b2;
   --accent-strong: #93cbc5;
   --accent-soft: #1f3331;
@@ -242,7 +242,7 @@ details.sub[open] summary::after { content: '–'; }
 .np-draft b { color: var(--text); }
 .np-draft.me { color: var(--text); }
 .np-clock-me { color: var(--accent-strong) !important; text-transform: uppercase; letter-spacing: .04em; }
-.pick-btn.drafted { min-width: 84px; font-size: 11.5px; }
+.pick-btn.drafted { min-width: 88px; font-size: 11.5px; }
 .pick-btn.drafted.ours { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 #slffBtn.linked { border-color: var(--accent); color: var(--accent-strong); }
 .np-done { font-size: 15px; color: var(--text-2); }
@@ -290,7 +290,7 @@ table.picklist { width: 100%; border-collapse: separate; border-spacing: 0; font
 .picklist tbody tr:hover { background: var(--surface-2); }
 .picklist tbody tr.dragging { opacity: .9; background: var(--accent-soft); box-shadow: 0 6px 18px rgba(0,0,0,.12); position: relative; z-index: 3; }
 .picklist tbody tr.picked { background: var(--picked); }
-.picklist tbody tr.picked td:not(.c-pick):not(.c-rank) { opacity: .45; }
+.picklist tbody tr.picked td:not(.c-pick):not(.c-rank) { opacity: .6; }
 .picklist tbody tr.picked .team-num { text-decoration: line-through; text-decoration-color: var(--picked-ink); }
 .picklist tbody tr.half { background: var(--half); }
 .c-rank { width: 58px; padding-left: 12px !important; }
@@ -317,8 +317,8 @@ table.picklist { width: 100%; border-collapse: separate; border-spacing: 0; font
 .spark path { stroke: var(--text-3); stroke-width: 1.5; fill: none; }
 .spark .p-shooter { fill: var(--shooter); stroke: var(--surface); stroke-width: 1.5; }
 .spark .p-pnp { fill: var(--pnp); stroke: var(--surface); stroke-width: 1.5; }
-.c-pick { width: 92px; text-align: center; padding-right: 12px !important; }
-.pick-btn { height: 28px; min-width: 70px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 550; border: 1px solid var(--border); color: var(--text-2); background: var(--surface); }
+.c-pick { width: 108px; text-align: center; padding-right: 12px !important; }
+.pick-btn { height: 34px; min-width: 88px; white-space: nowrap; padding: 0 8px; border-radius: 999px; font-size: 12.5px; font-weight: 550; border: 1px solid var(--border); color: var(--text-2); background: var(--surface); }
 .pick-btn:hover { border-color: var(--accent); color: var(--accent-strong); }
 .pick-btn.p1 { background: var(--half); border-color: var(--shooter); color: var(--shooter); }
 .pick-btn.full { background: var(--picked-ink); border-color: var(--picked-ink); color: var(--surface); }
@@ -401,9 +401,62 @@ table.picklist { width: 100%; border-collapse: separate; border-spacing: 0; font
 .delta.increasing { color: var(--text); }
 .delta.decreasing { color: var(--text-2); }
 
-@media (max-width: 1360px) { .picklist .yr { display: none; } }
-@media (max-width: 700px) { .picklist .c-sp, .picklist .c-opr { display: none; } }
+@media (max-width: 1599px) { .score-bar { display: none; } }
+@media (min-width: 1440px) and (max-width: 1499px) { .c-sp .delta { display: none; } }
+@media (max-width: 1439px) { .picklist .yr, #metric { display: none; } }
+@media (max-width: 700px), (min-width: 961px) and (max-width: 1180px) { .picklist .c-sp, .picklist .c-opr { display: none; } }
 /* keep the Pick button reachable when the table scrolls sideways */
 .picklist td.c-pick { position: sticky; right: 0; background: inherit; }
 .picklist th.c-pick { position: sticky; right: 0; z-index: 3; }
 .chip { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); margin-left: 4px; vertical-align: 1px; }
+
+/* Next-pick bar, pinned under the top bar once the full card scrolls away */
+.pin-bar { position: absolute; left: 0; right: 0; top: 100%; background: var(--accent-soft); border-bottom: 1px solid var(--border); box-shadow: var(--shadow); }
+.pin-bar.me { border-bottom: 2px solid var(--accent); }
+.pin-in { max-width: 1600px; margin: 0 auto; padding: 6px 24px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
+.pin-k { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-strong); }
+.pin-num { font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--text); padding: 0; font-variant-numeric: tabular-nums; }
+.pin-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-clock { margin-left: auto; white-space: nowrap; }
+.pin-in .primary { flex: none; white-space: nowrap; }
+.pin-clock b { color: var(--text); }
+
+/* View-only sort */
+.sort-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; background: var(--half); border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+.sort-bar span { margin-right: auto; }
+.view-sorted .handle { visibility: hidden; }
+
+/* Overflow menu */
+.menu-wrap { position: relative; }
+.popover.menu { top: 36px; width: 180px; padding: 6px; }
+.menu button { display: block; width: 100%; text-align: left; padding: 9px 10px; border-radius: 7px; font-size: 13.5px; }
+.menu button:hover, .menu button:focus-visible { background: var(--surface-3); }
+.menu .danger { color: var(--danger); border-top: 1px solid var(--border); border-radius: 0 0 7px 7px; margin-top: 4px; }
+#rerankBtn { margin-top: 8px; }
+
+/* Small screens: the open list and the setup panels are separate views */
+.phone-nav { display: none; }
+@media (max-width: 960px) {
+  .has-list .phone-nav { display: flex; gap: 8px; padding: 12px 16px 0; }
+  .phone-nav .ghost { flex: 1; }
+  body:not(.setup-open) #navBack, .setup-open #navLists, .setup-open #navNew { display: none; }
+  .has-list:not(.setup-open) .sidebar, body:not(.has-list) .main, .has-list.setup-open .main { display: none; }
+  #genCard { scroll-margin-top: 90px; }
+  .pin-in { padding: 6px 16px; }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .pick-btn, .ghost, .primary, .icon-btn, .toolbar select, .search input, .segmented button { height: 44px; }
+  .icon-btn { width: 44px; }
+  .toggle { min-height: 44px; }
+  .menu button { padding: 13px 10px; }
+  .popover.menu, .popover { top: 50px; }
+  .np-next button { min-height: 36px; padding: 2px 13px; }
+  .handle { padding: 12px 6px; }
+}
+@media (max-width: 560px) {
+  .pin-name, .pin-k { display: none; }
+  .pin-clock b { letter-spacing: 0; }
+  .list-head .row-gap { width: 100%; }
+  .menu-wrap { margin-left: auto; }
+  .team-cell { max-width: 128px; }
+}

@@ -183,6 +183,18 @@ export async function fetchDistrictRosters(year, key, onProgress) {
   return out;
 }
 
+// Event code -> short name ("ohcl" -> "Buckeye"). Last season fills in events TBA hasn't named yet.
+export async function fetchEventNames(year, key) {
+  const out = {};
+  for (const y of [year - 1, year]) {
+    for (const e of (await getJSON(`${TBA}/events/${y}`, { 'X-TBA-Auth-Key': key })) || []) {
+      const n = (e.short_name || e.name || '').trim();
+      if (n) out[e.event_code] = n;
+    }
+  }
+  return out;
+}
+
 export async function validateTbaKey(key) {
   const s = await getJSON(`${TBA}/status`, { 'X-TBA-Auth-Key': key }, 1);
   return !!s;
