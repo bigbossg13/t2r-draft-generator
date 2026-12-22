@@ -1,7 +1,7 @@
 import { YEARS, GAME_TYPES, GAME_NAMES, DISTRICT_NAMES, fetchStatboticsYear, fetchTbaYear, fetchEventTeams, fetchDistrictRosters, validateTbaKey } from './api.js?v=__BUILD__';
 import { REGIONS, REGION_YEAR } from './regions.js?v=__BUILD__';
 import { REGION_ROSTERS } from './region-rosters.js?v=__BUILD__';
-import { fetchLeagues, fetchLeagueDrafts, fetchDraft, fetchDraftStatus, suggestDraft, setSlffKey, hasSlffKey } from './slff.js?v=__BUILD__';
+import { fetchLeagues, fetchLeagueDrafts, fetchDraft, fetchDraftStatus, suggestDraft, cleanShared, setSlffKey, hasSlffKey } from './slff.js?v=__BUILD__';
 import { hashPasscode, boardExists, createBoard, startSync } from './team.js?v=__BUILD__';
 import { DEFAULT_SCORING, DEFAULT_AWARDS, PRESETS, AWARD_CATS, AWARD_LABELS, scoreTeams, hasTba } from './scoring.js?v=__BUILD__';
 
@@ -909,7 +909,7 @@ function renderNextPick(l) {
 }
 $('#nextPick').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 'slffRefresh') { b.textContent = 'checking…'; pollDraft(); return; }
+  if (b.id === 'slffRefresh') { b.textContent = 'checking…'; pollDraft(false, true).then(() => { const rb = $('#slffRefresh'), d = state.slff[activeList()?.slff?.draftId]; if (rb && d?.teams) rb.textContent = slffUpdated(d); }); return; }
   if (b.dataset.settings) { openSettings(); $('#slffKey').focus(); return; }
   if (b.dataset.pick) togglePick(+b.dataset.pick);
   else if (b.dataset.open) openDrawer(+b.dataset.open);
@@ -1269,45 +1269,72 @@ function slffStrip(l) {
     ${head} <span class="sep">·</span> ${clock} <span class="sep">·</span> ${d.made}${d.total ? ` of ${d.total}` : ''} pick${d.made === 1 && !d.total ? '' : 's'}
     ${ours.length ? `<span class="sep">·</span> Ours: ${ours.join(', ')}` : ''}
     ${d.err ? `<span class="hint"> · ${esc(d.err)}</span>` : ''}
-    ${slffDone(d) ? '<span class="np-refresh" style="cursor:default">draft finished</span>' : `<button class="np-refresh" id="slffRefresh" title="Picks are checked every minute from 5 to 8 PM Pacific and hourly otherwise, while this list is open. Click to check now.">${slffUpdated(d)}</button>`}</div>`;
+    ${slffDone(d) ? '<span class="np-refresh" style="cursor:default">draft finished</span>' : `<button class="np-refresh" id="slffRefresh" title="During a live draft, picks are checked every 15 seconds from 5 to 8 PM Pacific, and hourly otherwise. Click to check now.">${slffUpdated(d)}</button>`}</div>`;
 }
 
-let slffKeyRejected = false; // set on 401/403 so a bad key isn't retried every minute
-// Draft window: SLFF is checked every minute from 5 to 8 PM Pacific, and hourly the rest of the day.
+let slffKeyRejected = false; // set on 401/403 so a bad key isn't retried on every check
+// Draft window, 5 to 8 PM Pacific: a live draft is checked every 15 seconds, one that hasn't started
+// every minute (SLFF caches those for at least that long). The rest of the day it's hourly.
 const DRAFT_WINDOW = { start: 17, end: 20, tz: 'America/Los_Angeles' };
 const pacificHour = (t = new Date()) => +new Intl.DateTimeFormat('en-US', { timeZone: DRAFT_WINDOW.tz, hour: 'numeric', hourCycle: 'h23' }).format(t);
 const inDraftWindow = () => { const h = pacificHour(); return h >= DRAFT_WINDOW.start && h < DRAFT_WINDOW.end; };
-const slffUpdated = (d) => (d?.at ? `updated ${new Date(d.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${inDraftWindow() ? 'every minute' : 'hourly'}` : 'check now');
+const slffEvery = (d) => (!inDraftWindow() ? 3600e3 : d?.teams && d.status !== 'In Progress' ? 60e3 : 15e3);
+const slffUpdated = (d) => (d?.at ? `updated ${new Date(d.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: inDraftWindow() ? '2-digit' : undefined })} · ${{ 15e3: 'every 15 sec', 60e3: 'every minute' }[slffEvery(d)] || 'hourly'}` : 'check now');
 // Closed or Finalized drafts can't change picks: save them once and never check SLFF for them again.
 const SLFF_DONE = new Set(['Closed', 'Finalized']);
 const slffDone = (d) => !!d?.teams && SLFF_DONE.has(d.status);
-async function pollDraft(full = false) {
-  const id = activeList()?.slff?.draftId; if (!id || slffDone(state.slff[id]) || !hasSlffKey() || slffKeyRejected || slffInflight.has(id)) return;
-  slffInflight.add(id); slffLastTry[id] = Date.now();
-  try { await pollDraftNow(id, full); } finally { slffInflight.delete(id); }
-}
 const slffInflight = new Set(), slffLastTry = {};
+let slffPauseUntil = 0; // after a 429
+async function pollDraft(full = false, now = false) {
+  const id = activeList()?.slff?.draftId;
+  state.teamCtl?.watchSlff(id && !slffDone(state.slff[id]) ? id : null, onSharedDraft);
+  if (!id || slffDone(state.slff[id]) || !hasSlffKey() || slffKeyRejected || slffInflight.has(id) || Date.now() < slffPauseUntil) return;
+  slffInflight.add(id); slffLastTry[id] = Date.now();
+  try { if (await myTurn(id, now)) await pollDraftNow(id, full); } finally { slffInflight.delete(id); }
+}
+// On the team board only one person fetches per interval; the rest get it through onSharedDraft.
+async function myTurn(id, now) {
+  for (let i = 0; i < 20 && state.team && !state.teamCtl; i++) await new Promise((r) => setTimeout(r, 250)); // still connecting
+  const ctl = state.teamCtl; if (!ctl || !state.teamOnline) return true;
+  try {
+    if (await ctl.claimSlff(id, now ? 9e3 : slffEvery(state.slff[id]) - 2e3)) return true;
+  } catch (e) { console.warn('SLFF claim failed', e); return true; }
+  for (let i = 0; i < 12 && !state.slff[id]?.teams; i++) await new Promise((r) => setTimeout(r, 250));
+  return !state.slff[id]?.teams; // whoever claimed it never delivered
+}
+function onSharedDraft(id, v) {
+  const next = cleanShared(v), cur = state.slff[id];
+  if (!Object.keys(next.teams).length || next.at < (cur?.at || 0) || slffDone(cur)) return;
+  applyDraft(id, next);
+}
+const slffSig = (x) => x && `${x.status}|${x.made}|${x.total}|${x.current?.pick_number}|${x.current?.team_id}|${JSON.stringify(x.picks)}`;
+function applyDraft(id, next) {
+  const cur = state.slff[id];
+  state.slff[id] = { ...next, err: null };
+  if (slffDone(next)) save(K.slffDone, Object.fromEntries(Object.entries(state.slff).filter(([, v]) => slffDone(v))));
+  if (activeList()?.slff?.draftId !== id) return;
+  if (slffSig(next) !== slffSig(cur) || cur?.err || !cur?.teams) { if (!drag) renderList(); } // a drag redraws the list when it ends
+  else { const rb = $('#slffRefresh'); if (rb) rb.textContent = slffUpdated(state.slff[id]); }
+}
 async function pollDraftNow(id, full) {
   const cur = state.slff[id];
-  const sig = (x) => x && `${x.status}|${x.made}|${x.total}|${x.current?.pick_number}|${x.current?.team_id}|${JSON.stringify(x.picks)}`;
   try {
     let next;
     if (full || !cur?.teams) { const [dr, st] = await Promise.all([fetchDraft(id), fetchDraftStatus(id)]); next = { ...dr, ...st }; }
     else next = { ...cur, ...(await fetchDraftStatus(id)) };
-    state.slff[id] = { ...next, err: null };
-    if (slffDone(state.slff[id])) save(K.slffDone, Object.fromEntries(Object.entries(state.slff).filter(([, v]) => slffDone(v))));
-    if (sig(next) !== sig(cur) || cur?.err || !cur?.teams) {
-      if (!drag && activeList()?.slff?.draftId === id) renderList();
-    } else { const rb = $('#slffRefresh'); if (rb) rb.textContent = slffUpdated(state.slff[id]); }
+    applyDraft(id, next);
+    const { err, ...shared } = next;
+    state.teamCtl?.shareSlff(id, shared);
   } catch (e) {
-    state.slff[id] = { ...(cur || {}), err: e.message };
+    state.slff[id] = { ...(state.slff[id] || {}), err: e.message };
     if (e.noKey) slffKeyRejected = true;
+    if (e.limited) slffPauseUntil = Date.now() + 60e3; else state.teamCtl?.releaseSlff(id);
     if (!drag && activeList()?.slff?.draftId === id) renderNextPick(activeList());
   }
 }
-// The tab checks every minute; a draft is re-fetched once its data is older than the current interval.
-const slffStale = () => Date.now() - (slffLastTry[activeList()?.slff?.draftId] || 0) > (inDraftWindow() ? 50e3 : 3590e3);
-setInterval(() => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); }, 60000);
+// The tab looks every 5 seconds whether its draft is due; most looks make no request.
+const slffStale = () => { const id = activeList()?.slff?.draftId; return Date.now() - (slffLastTry[id] || 0) >= slffEvery(state.slff[id]) - 500; };
+setInterval(() => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && slffStale()) pollDraft(); });
 
 let slffLeagues = null;
@@ -1451,6 +1478,7 @@ async function connectTeam() {
       onReady() {},
     });
     for (const l of Object.values(state.lists)) if (l.team && l.unsent) state.teamCtl.pushList(l.id);
+    pollDraft(); // start following the open draft through the board
     renderTeamRow(); renderSavedLists(); renderList();
   } catch (e) {
     state.teamCtl = null; renderTeamRow();

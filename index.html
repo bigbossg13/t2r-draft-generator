@@ -283,7 +283,7 @@
   <dialog id="slffDlg" class="dlg">
     <form method="dialog">
       <h2>Link SLFF draft</h2>
-      <p class="hint">Teams drafted on slff.brennanbibic.com are marked off this list automatically. While the list is open, picks are checked every minute from 5 to 8 PM Pacific and hourly otherwise. Your own picks and notes aren't changed.</p>
+      <p class="hint">Teams drafted on slff.brennanbibic.com are marked off this list automatically. While the list is open and the draft is live, picks are checked every 15 seconds from 5 to 8 PM Pacific and hourly otherwise. Your own picks and notes aren't changed.</p>
       <label class="field"><span>League</span><select id="slffLeague"></select></label>
       <label class="field"><span>Draft</span><select id="slffDraft"></select></label>
       <label class="field"><span>Our team <em class="hint">highlights our picks and tells you when we're on the clock</em></span><select id="slffOurs"></select></label>
@@ -317,7 +317,7 @@
         <span class="hint" id="slffTeamMsg"></span>
         <button type="button" class="ghost" id="slffTeamRemove">Remove from team board</button>
       </div>
-      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Shared keys live on the passcode-protected team board; unshared ones stay only in this browser. Never put it in the repo. Picks are checked every minute from 5 to 8 PM Pacific (draft time) and hourly otherwise, while a linked list is open.</p>
+      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Shared keys live on the passcode-protected team board; unshared ones stay only in this browser. Never put it in the repo. During a live draft, picks are checked every 15 seconds from 5 to 8 PM Pacific and hourly otherwise. The team board shares each check, so a full team uses no more requests than one person.</p>
       <div class="row-gap">
         <button type="button" class="ghost" id="testSlffBtn">Test key</button>
         <span class="hint" id="slffKeyMsg"></span>

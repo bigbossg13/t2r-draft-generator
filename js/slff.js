@@ -1,6 +1,6 @@
 // Live picks from the SLFF draft site (slff.brennanbibic.com). Since Dec 2026 every request needs
-// a free API key (ask Brennan on the Fantasy First Discord), sent as X-API-Key. The key is kept only
-// in each person's browser (Settings), never in the repo. The full draft (team names) is fetched
+// a free API key (ask Brennan on the Fantasy First Discord), sent as X-API-Key. The key lives on
+// the team board (or one browser), never in the repo. Each key gets 20 requests a minute. The full draft (team names) is fetched
 // once; /api/draft-status/{id} is polled for picks.
 const BASE = 'https://slff.brennanbibic.com/api';
 let KEY = '';
@@ -12,7 +12,7 @@ async function get(path) {
   const res = await fetch(`${BASE}${path}`, { headers: { 'X-API-Key': KEY } });
   if (res.status === 401) throw Object.assign(new Error('SLFF didn\'t accept the API key. Check it in Settings.'), { noKey: true });
   if (res.status === 403) throw Object.assign(new Error('This SLFF API key has been turned off. Ask Brennan for a new one.'), { noKey: true });
-  if (res.status === 429) throw new Error('SLFF rate limit hit, retrying shortly');
+  if (res.status === 429) throw Object.assign(new Error('SLFF rate limit hit, retrying in a minute'), { limited: true });
   if (!res.ok) throw new Error(`SLFF returned ${res.status}`);
   return res.json();
 }
@@ -47,4 +47,17 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\b20\d\d\b/g, '').rep
 export function suggestDraft(drafts, names) {
   const want = names.map(norm).filter(Boolean);
   return drafts.find((d) => want.includes(norm(d.draft_name))) || drafts.find((d) => want.some((w) => norm(d.draft_name).startsWith(w) || w.startsWith(norm(d.draft_name)))) || null;
+}
+
+// Draft state another teammate fetched, read back from the team board: keep only the fields and types we expect.
+export function cleanShared(v) {
+  const num = (x) => (x == null || Number.isNaN(+x) ? null : +x);
+  const picks = {}, teams = {};
+  for (const [t, ps] of Object.entries(v.picks || {})) if (+t && Array.isArray(ps)) picks[+t] = ps.map((p) => ({ by: num(p.by), n: num(p.n) }));
+  for (const [id, t] of Object.entries(v.teams || {})) if (+id) teams[+id] = { short: String(t.short ?? '?'), name: String(t.name ?? ''), slot: num(t.slot) };
+  const c = v.current;
+  return {
+    name: String(v.name ?? ''), status: String(v.status ?? ''), teams, picks, made: num(v.made) || 0, total: num(v.total), at: num(v.at) || 0,
+    current: c ? { team_id: num(c.team_id), pick_number: num(c.pick_number), deadline_utc: c.deadline_utc && !Number.isNaN(Date.parse(c.deadline_utc)) ? String(c.deadline_utc) : null } : null,
+  };
 }

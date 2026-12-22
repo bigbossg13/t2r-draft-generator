@@ -131,6 +131,12 @@ export async function startSync(key, me, h) {
   // shared SLFF API key, so teammates get live picks without their own key
   offs.push(d.onValue(R('meta/slffKey'), (s) => h.onSlffKey?.(typeof s.val() === 'string' ? s.val() : ''), () => h.onSlffKey?.('')));
 
+  // Shared SLFF checks: the whole team uses one API key (20 requests a minute), so whoever claims a
+  // draft first fetches it and everyone else gets the result from here. Times are server time.
+  let skew = 0;
+  offs.push(d.onValue(d.ref(db, '.info/serverTimeOffset'), (s) => { skew = s.val() || 0; }));
+  let offLive = null, liveId = null;
+
   let ready = false;
   try {
     await Promise.all([d.get(R('lists')), d.get(R('notes'))]);
@@ -180,9 +186,28 @@ export async function startSync(key, me, h) {
       noteTimers.set(team, setTimeout(() => d.set(R(`notes/${team}`), text && text.trim() ? text.slice(0, 9000) : null).catch((e) => console.warn(e)), 400));
     },
     setSlffKey: (k) => d.set(R('meta/slffKey'), (k || '').trim().slice(0, 200) || null).catch((e) => { throw friendly(e); }),
+    // Follow the team's latest result for one draft; cb gets { ...draft state, at } in this browser's clock.
+    watchSlff(id, cb) {
+      if (id === liveId) return;
+      offLive?.(); offLive = null; liveId = id;
+      if (!id) return;
+      offLive = d.onValue(R(`meta/slffLive/${id}`), (s) => {
+        try { const v = JSON.parse(s.val()); if (v) cb(id, { ...v, at: v.at - skew }); } catch { /* ignore bad data */ }
+      }, () => {});
+    },
+    // True if nobody on the team has checked this draft in the last `gap` ms: the caller should fetch it.
+    async claimSlff(id, gap) {
+      const res = await d.runTransaction(R(`meta/slffPoll/${id}`), (last) => {
+        const now = Date.now() + skew;
+        return typeof last === 'number' && now - last < gap ? undefined : now;
+      }, { applyLocally: false });
+      return res.committed;
+    },
+    releaseSlff: (id) => d.remove(R(`meta/slffPoll/${id}`)).catch(() => {}),
+    shareSlff: (id, v) => d.set(R(`meta/slffLive/${id}`), JSON.stringify({ ...v, at: v.at + skew })).catch((e) => console.warn(e)),
     setName(n) { name = n || 'Someone'; if (online) d.set(pres, { name, at: d.serverTimestamp() }).catch(() => {}); },
     hasPending: () => timers.size > 0 || busy.size > 0,
     get ready() { return ready; },
-    stop() { offs.forEach((f) => f()); timers.forEach(clearTimeout); d.remove(pres).catch(() => {}); },
+    stop() { offs.forEach((f) => f()); offLive?.(); timers.forEach(clearTimeout); d.remove(pres).catch(() => {}); },
   };
 }
