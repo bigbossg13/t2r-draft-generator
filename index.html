@@ -92,9 +92,6 @@
           <textarea id="pasteTeams" rows="3" placeholder="254, 1678, 1323 …"></textarea>
         </label>
 
-        <label class="toggle hidden" id="genTeamWrap" style="margin:2px 0 10px" title="New lists go straight to the shared team board">
-          <input type="checkbox" id="genToTeam" /><span class="track"></span><span>Save to team board</span>
-        </label>
         <button class="primary wide" id="generateBtn">Generate list</button>
         <p class="hint" id="genMsg" role="status"></p>
 
@@ -142,7 +139,7 @@
         <div class="empty-state" id="emptyState">
           <div class="empty-art" aria-hidden="true"></div>
           <h2>No list open</h2>
-          <p>Choose a team pool, then <strong>Generate list</strong>. Lists save automatically in this browser.</p>
+          <p>Choose a team pool, then <strong>Generate list</strong>. Lists save automatically.</p>
         </div>
 
         <div id="listView" class="hidden">
@@ -262,7 +259,7 @@
     <form method="dialog" id="teamForm">
       <h2>Team board</h2>
       <div id="teamJoin">
-        <p class="hint">Everyone who enters the same passcode shares the same lists, picks and team notes, live. Lists you don't share stay only in this browser.</p>
+        <p class="hint">Everyone who enters the same passcode shares the same lists, picks and team notes, live. Once you join, every new list goes on the board. Lists already in this browser stay here until you share or delete them.</p>
         <label class="field"><span>Team passcode</span><input id="teamPass" type="password" autocomplete="off" placeholder="Ask your team lead" /></label>
         <label class="field"><span>Your name</span><input id="teamName" maxlength="24" placeholder="Shown on edits, e.g. Sam" /></label>
         <p class="hint" id="teamMsg" role="status"></p>

@@ -63,7 +63,7 @@ Region lists and 2027 district lists link themselves to the matching draft on [s
 Lists can be shared live with the whole team through Firebase Realtime Database (project `t2r-drafts`, config in `js/team.js`).
 
 - **Join:** click **Join team board** under Saved lists, enter the team passcode and your name. The first person to use a new passcode creates the board.
-- **What's shared:** team-board lists (order, picks, double picks, list notes, name) and per-team scouting notes. Lists under "Only in this browser" stay private until you click **Share to team**. With **Save to team board** on, new lists go straight to the board.
+- **What's shared:** team-board lists (order, picks, double picks, list notes, name) and per-team scouting notes. Once you join, every new, duplicated or imported list goes on the board. Lists saved in your browser before you joined show under "Not on the team board" until you **Share to team** or delete them. The list groups stay folded to the open list; **Show all** expands them.
 - **Simultaneous edits** are merged field by field; picks merge team by team, so two people marking picks at once never lose one.
 - **Security:** a board lives at `/boards/<sha256 of passcode>`, and the rules deny listing `/boards`, so only people who know the passcode can find or edit it. Use a passphrase that's hard to guess. To lock everyone out, change the passcode (start a new board) and share lists to it.
 

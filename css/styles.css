@@ -460,3 +460,9 @@ table.picklist { width: 100%; border-collapse: separate; border-spacing: 0; font
   .menu-wrap { margin-left: auto; }
   .team-cell { max-width: 128px; }
 }
+
+/* Folding list groups */
+.saved-lists .grp button { padding: 6px 2px; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text-2); border-radius: 6px; }
+.saved-lists .grp button span:last-child { color: var(--accent-strong); font-weight: 500; }
+.saved-lists .grp button:hover { background: none; text-decoration: underline; }
+@media (max-width: 700px), (pointer: coarse) { .saved-lists li button { min-height: 44px; } }
