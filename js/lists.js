@@ -1,6 +1,7 @@
 // Saved lists: opening, saving, renaming, duplicating and deleting.
 import { renderTeamRow } from './board.js?v=__BUILD__';
 import { $, esc, relTime, toast, uid } from './dom.js?v=__BUILD__';
+import { maybeOpenDraftMode } from './draft-mode.js?v=__BUILD__';
 import { autoLinkDraft } from './draft-link.js?v=__BUILD__';
 import { pollDraft } from './draft.js?v=__BUILD__';
 import { recompute, renderList, renderListMeta } from './list-view.js?v=__BUILD__';
@@ -48,24 +49,27 @@ export function renderSavedLists() {
     <li class="${l.id === state.activeId ? 'active' : ''}"><button data-id="${l.id}">
       <span class="sl-name">${esc(l.name)}</span><span class="sl-meta">${l.order.length} · ${relTime(l.updatedAt)}</span>
     </button></li>`;
-  if (!state.team) {
-    $('#savedLists').innerHTML = ls.length ? ls.map(item).join('') : '<li class="none">Nothing saved yet.</li>';
-  } else {
-    // Each group is folded to just the open list until you expand it.
-    const group = (key, title, lists) => {
-      const none = !activeList(); // nothing open yet: show everything so there's something to choose
-      const open = none || listsOpen.has(key);
-      const shown = lists.filter((l) => open || l.id === state.activeId);
-      return `<li class="grp"><button data-grp="${key}" aria-expanded="${open}"><span>${title} · ${lists.length}</span><span>${none ? '' : open ? 'Hide' : 'Show all'}</span></button></li>${shown.map(item).join('')}`;
-    };
-    const team = ls.filter((l) => l.team),
-      local = ls.filter((l) => !l.team);
-    $('#savedLists').innerHTML =
+  // Each group is folded to just the open list until you expand it.
+  const group = (key, title, lists) => {
+    const none = !activeList() && key !== 'archived'; // nothing open yet: show what there is to choose
+    const open = none || listsOpen.has(key);
+    const shown = lists.filter((l) => open || l.id === state.activeId);
+    return `<li class="grp"><button data-grp="${key}" aria-expanded="${open}"><span>${title} · ${lists.length}</span><span>${none ? '' : open ? 'Hide' : 'Show all'}</span></button></li>${shown.map(item).join('')}`;
+  };
+  const live = ls.filter((l) => !l.archived),
+    old = ls.filter((l) => l.archived);
+  let html;
+  if (!state.team) html = live.length ? live.map(item).join('') : '<li class="none">Nothing saved yet.</li>';
+  else {
+    const team = live.filter((l) => l.team),
+      local = live.filter((l) => !l.team);
+    html =
       (team.length
         ? group('team', 'Team lists', team)
         : '<li class="none">No team lists yet. Generate one below.</li>') +
       (local.length ? group('local', 'Not on the team board', local) : '');
   }
+  $('#savedLists').innerHTML = html + (old.length ? group('archived', 'Archived', old) : '');
   renderTeamRow();
 }
 
@@ -84,14 +88,16 @@ $('#savedLists').onclick = (e) => {
   }
 };
 
-function openList(id) {
+export function openList(id) {
   state.activeId = id;
   state.ui.shown = 250;
   state.ui.sort = null;
+  state.ui.tag = '';
   save(K.active, id);
   recompute();
   pollDraft();
   autoLinkDraft(activeList());
+  maybeOpenDraftMode();
   renderSavedLists();
   showSetup(false);
 }
@@ -185,6 +191,32 @@ $('#deleteBtn').onclick = () => {
   persistLists();
   recompute();
   toast('List deleted');
+};
+
+$('#archiveBtn').onclick = () => {
+  const l = activeList();
+  if (!l) return;
+  l.archived = !l.archived;
+  touch(l);
+  const undo = () => {
+    l.archived = !l.archived;
+    touch(l);
+    openList(l.id);
+  };
+  if (l.archived) {
+    state.activeId = newestListId();
+    recompute();
+  } else renderListMeta();
+  persistLists();
+  toast(l.archived ? `Archived “${l.name}”${l.team ? ' for the team' : ''}` : 'Back in your lists', {
+    label: 'Undo',
+    fn: undo,
+  });
+};
+
+$('#tagFilter').onchange = (e) => {
+  state.ui.tag = e.target.value;
+  renderList();
 };
 
 $('#doubleMode').onchange = (e) => {

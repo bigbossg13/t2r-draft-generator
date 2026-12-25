@@ -3,14 +3,32 @@ import { $, copyText, esc, fmt, toast } from './dom.js?v=__BUILD__';
 import { pollDraft, slffStrip, slffTeam, slffUpdated } from './draft.js?v=__BUILD__';
 import { openDrawer } from './drawer.js?v=__BUILD__';
 import { isGone, pickCount, togglePick } from './picks.js?v=__BUILD__';
+import { listOdds, oddsChip, pct } from './odds.js?v=__BUILD__';
 import { regionCount } from './pools.js?v=__BUILD__';
+import { openRosters } from './rosters.js?v=__BUILD__';
 import { openSettings } from './settings.js?v=__BUILD__';
 import { activeList, state } from './store.js?v=__BUILD__';
+import { isAvoid, tagChip } from './tags.js?v=__BUILD__';
+
+// Available teams in list order, leaving out ones tagged Avoid (unless that's all that's left).
+export function pickable(l) {
+  const left = l.order.filter((t) => !isGone(l, t)),
+    good = left.filter((t) => !isAvoid(t));
+  return good.length ? good : left;
+}
+
+// "Our next pick is #29 …" line for the card and draft mode.
+export function oddsLine(odds, t) {
+  if (!odds) return '';
+  const p = odds.of(t);
+  return `<b>${pct(p)}</b> chance ${t} lasts to our ${odds.onClock ? 'following' : 'next'} pick (#${odds.atPick}, ${odds.wait} other pick${odds.wait === 1 ? '' : 's'} first)`;
+}
 
 // The highest team on the list that can still be picked (follows manual ordering).
 export function renderNextPick(l) {
   const box = $('#nextPick');
-  const avail = l.order.filter((t) => !isGone(l, t));
+  const avail = pickable(l),
+    odds = listOdds(l);
   const strip = slffStrip(l);
   renderPinBar(l, avail[0]);
   if (!avail.length) {
@@ -27,8 +45,9 @@ export function renderNextPick(l) {
   box.innerHTML = `${strip}
     <div class="np-main">
       <div class="np-label">Next best pick <span>#${rank} on this list${c ? ` · taken ${c} of 2` : ''}</span></div>
-      <div class="np-team"><button class="np-num" data-open="${t}" title="Open team details">${t}</button>${twoPlay ? '<span class="chip np-chip">2-Play</span>' : ''}</div>
+      <div class="np-team"><button class="np-num" data-open="${t}" title="Open team details">${t}</button>${twoPlay ? '<span class="chip np-chip">2-Play</span>' : ''}${tagChip(t)}</div>
       <div class="np-name">${esc(r.name || '')}</div>
+      ${odds ? `<div class="np-odds">${oddsLine(odds, t)}</div>` : ''}
     </div>
     <div class="np-stats">${stat('Score', r.score, 1)}${stat('Shooter', r.shooterEpa)}${stat('Pick/place', r.pnpEpa)}${stat('Awards', r.awardAvg, 1)}</div>
     <div class="np-actions">
@@ -39,7 +58,10 @@ export function renderNextPick(l) {
       avail.length > 1
         ? `<div class="np-next"><span>Then</span>${avail
             .slice(1, 6)
-            .map((u) => `<button data-open="${u}" title="${esc(state.rows.get(u)?.name || '')}">${u}</button>`)
+            .map(
+              (u) =>
+                `<button data-open="${u}" title="${esc(state.rows.get(u)?.name || '')}">${u}${oddsChip(odds, u, true)}</button>`,
+            )
             .join('')}</div>`
         : ''
     }`;
@@ -62,7 +84,8 @@ $('#nextPick').onclick = async (e) => {
     $('#slffKey').focus();
     return;
   }
-  if (b.dataset.pick) togglePick(+b.dataset.pick);
+  if (b.dataset.rosters) openRosters();
+  else if (b.dataset.pick) togglePick(+b.dataset.pick);
   else if (b.dataset.open) openDrawer(+b.dataset.open);
   else if (b.dataset.copy) {
     await copyText(b.dataset.copy);

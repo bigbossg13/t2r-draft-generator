@@ -6,6 +6,7 @@ import { recompute } from './list-view.js?v=__BUILD__';
 import { persistLists } from './lists.js?v=__BUILD__';
 import { isGone, pickCount } from './picks.js?v=__BUILD__';
 import { regionCount, teamRegionEvents } from './pools.js?v=__BUILD__';
+import { TAGS, isAvoid, setTag } from './tags.js?v=__BUILD__';
 import { K, activeList, save, saveUi, state } from './store.js?v=__BUILD__';
 
 export function syncCopyOpts() {
@@ -41,7 +42,10 @@ $('#copyNumbered').onchange = (e) => {
 $('#copyBtn').onclick = async () => {
   const l = activeList();
   if (!l) return;
-  let teams = l.order.filter((t) => !isGone(l, t));
+  // SLFF autodrafts from a submitted list, so teams tagged Avoid never go on it.
+  const left = l.order.filter((t) => !isGone(l, t));
+  let teams = left.filter((t) => !isAvoid(t));
+  const avoided = left.length - teams.length;
   const n = parseInt(state.ui.copyLimit, 10);
   if (n > 0) teams = teams.slice(0, n);
   const sep = { newline: '\n', comma: ', ', space: ' ' }[state.ui.copySep] || '\n';
@@ -50,14 +54,21 @@ $('#copyBtn').onclick = async () => {
       ? teams.map((t, i) => `${i + 1}. ${t}`).join('\n')
       : teams.join(sep);
   await copyText(text);
-  toast(`Copied ${teams.length} team numbers`);
+  toast(`Copied ${teams.length} team numbers${avoided ? `, without ${avoided} tagged Avoid` : ''}`);
 };
 
 $('#exportAllBtn').onclick = () => {
   download(
     `t2r-picklists-${new Date().toISOString().slice(0, 10)}.json`,
     JSON.stringify(
-      { version: 1, lists: state.lists, teamNotes: state.notes, scoring: state.scoring, awards: state.awards },
+      {
+        version: 1,
+        lists: state.lists,
+        teamNotes: state.notes,
+        tags: state.tags,
+        scoring: state.scoring,
+        awards: state.awards,
+      },
       null,
       2,
     ),
@@ -94,6 +105,7 @@ $('#importFile').onchange = async (e) => {
     }
     Object.assign(state.notes, j.teamNotes || {});
     save(K.notes, state.notes);
+    for (const [t, tag] of Object.entries(j.tags || {})) if (+t && !state.tags[t]) setTag(+t, tag);
     persistLists();
     recompute();
     toast(`Imported ${n} lists`);
@@ -127,6 +139,7 @@ $('#exportCsvBtn').onclick = () => {
     `plays_${REGION_YEAR}`,
     `events_${REGION_YEAR}`,
     'picks',
+    'tag',
     'notes',
   ];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -156,6 +169,7 @@ $('#exportCsvBtn').onclick = () => {
         .flatMap((e) => e.codes)
         .join(' '),
       pickCount(l, t),
+      TAGS[state.tags[t]] || '',
       state.notes[t] || '',
     ]
       .map(q)

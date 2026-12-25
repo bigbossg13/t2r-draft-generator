@@ -6,10 +6,13 @@ import { $, $$, esc, fmt, relTime } from './dom.js?v=__BUILD__';
 import { slffTeam } from './draft.js?v=__BUILD__';
 import { drawerTeam, renderDrawer } from './drawer.js?v=__BUILD__';
 import { renderNextPick, updatePinBar } from './next-pick.js?v=__BUILD__';
+import { renderDraftMode } from './draft-mode.js?v=__BUILD__';
+import { listOdds, oddsChip } from './odds.js?v=__BUILD__';
 import { draftPicks, isGone, maxPicks, pickCount } from './picks.js?v=__BUILD__';
 import { poolPlays, regionCount, rosterDiff, syncRoster } from './pools.js?v=__BUILD__';
 import { activeList, ratingData, saveUi, state } from './store.js?v=__BUILD__';
 import { renderSortBar, sortCmp } from './table.js?v=__BUILD__';
+import { tagChip } from './tags.js?v=__BUILD__';
 
 const NA = '<span class="na">—</span>'; // shown when a team has no value
 
@@ -55,6 +58,7 @@ export function renderListMeta() {
   $('#shareBtn').classList.toggle('hidden', !state.teamCtl || !!l.team);
   $('#slffBtn').textContent = l.slff ? `SLFF: ${l.slff.draftName}` : 'Link SLFF draft';
   $('#slffBtn').classList.toggle('linked', !!l.slff);
+  $('#archiveBtn').textContent = l.archived ? 'Move out of archive' : 'Archive list';
   const d = rosterDiff(l);
   if (d && (d.add.length || d.drop.length)) {
     const b = document.createElement('button');
@@ -116,7 +120,7 @@ export function renderList() {
   if (!l) updatePinBar();
   $('#emptyState').classList.toggle('hidden', !!l);
   $('#listView').classList.toggle('hidden', !l);
-  if (!l) return;
+  if (!l) return renderDraftMode();
 
   if (document.activeElement !== $('#listName')) $('#listName').value = l.name;
   if (document.activeElement !== $('#listNotes')) $('#listNotes').value = l.notes || '';
@@ -144,11 +148,15 @@ export function renderList() {
   $('#scoreTh').title = $('#scoreNote').textContent;
   renderListMeta();
   renderNextPick(l);
+  renderDraftMode();
 
   const q = state.ui.search;
   const visible = [];
+  const odds = listOdds(l);
+  $('#tagFilter').value = state.ui.tag;
   l.order.forEach((t, i) => {
     if (state.ui.hidePicked && isGone(l, t)) return;
+    if (state.ui.tag && state.tags[t] !== state.ui.tag) return;
     if (q) {
       const r = state.rows.get(t);
       if (!String(t).startsWith(q) && !(r?.name || '').toLowerCase().includes(q)) return;
@@ -184,7 +192,7 @@ export function renderList() {
       const pickCls = (c >= max ? 'full' : c > 0 ? 'p1' : '') + (dp ? ` drafted${ours ? ' ours' : ''}` : '');
       return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
-      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="2-Play: attends two regionals">2-Play</span>` : ''}</span><span class="team-name">${esc(r.name)}</span></div></td>
+      <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="2-Play: attends two regionals">2-Play</span>` : ''}${tagChip(t)}${c >= max ? '' : oddsChip(odds, t)}</span><span class="team-name">${esc(r.name)}</span></div></td>
       <td class="num"><span class="score"><span class="score-bar"><i style="width:${Math.min(100, r.score || 0)}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
       <td class="num">${r.shooterEpa != null ? fmt(r.shooterEpa, 0) : NA}</td>
       <td class="num">${r.pnpEpa != null ? fmt(r.pnpEpa, 0) : NA}</td>
@@ -196,11 +204,13 @@ export function renderList() {
     </tr>`;
     })
     .join('');
-  const why = q
-    ? `No teams match “${esc(q)}”. <button class="ghost sm" id="clearSearch">Clear search</button>`
-    : state.ui.hidePicked && l.order.length
-      ? `Every team on this list is taken. <button class="ghost sm" id="showPicked">Show taken teams</button>`
-      : 'This list has no teams.';
+  const why = state.ui.tag
+    ? 'No teams here have that tag. Open a team to tag it.'
+    : q
+      ? `No teams match “${esc(q)}”. <button class="ghost sm" id="clearSearch">Clear search</button>`
+      : state.ui.hidePicked && l.order.length
+        ? `Every team on this list is taken. <button class="ghost sm" id="showPicked">Show taken teams</button>`
+        : 'This list has no teams.';
   $('#tbody').innerHTML =
     html || `<tr><td colspan="13" class="na" style="text-align:center;padding:28px">${why}</td></tr>`;
   const clearBtn = $('#clearSearch'),

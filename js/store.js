@@ -14,6 +14,9 @@ export const K = {
   team: 't2r.team',
   teamCache: 't2r.teamCache',
   slffDone: 't2r.slffDone',
+  tags: 't2r.tags',
+  alerts: 't2r.alerts',
+  alerted: 't2r.alerted',
 };
 
 export const load = (k, fb) => {
@@ -37,9 +40,9 @@ export const save = (k, v) => {
 
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 
-// UI prefs persist, except the search box and column sort, which are for this visit only.
+// UI prefs persist, except the search box, tag filter and column sort, which are for this visit only.
 export const saveUi = () => {
-  const { search, sort, ...rest } = state.ui;
+  const { search, sort, tag, ...rest } = state.ui;
   save(K.ui, rest);
 };
 
@@ -57,6 +60,8 @@ export const state = {
   slff: { ...load(K.slffDone, {}) }, // draftId -> draft state from slff.brennanbibic.com; finished drafts are saved and never re-checked
   activeId: load(K.active, null),
   notes: load(K.notes, {}),
+  tags: load(K.tags, {}), // team -> must | sleeper | avoid
+  alerts: { on: false, away: 3, ...load(K.alerts, {}) }, // "you're up soon" alerts, per browser
   ui: {
     hidePicked: false,
     metric: 'norm',
@@ -67,7 +72,8 @@ export const state = {
     ...load(K.ui, {}),
     search: '',
     sort: null,
-  }, // search and sort are never restored
+    tag: '',
+  }, // these are never restored
   rows: new Map(),
   busy: false,
 };
@@ -81,6 +87,7 @@ export function emptyData() {
     awards: {},
     districts: null,
     eventNames: {},
+    points: {}, // season -> { team: [event points, plays, 'r' | 'd'] }, for the formula check
     meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null, m13At: null },
   };
   for (const y of YEARS) {
@@ -111,4 +118,6 @@ export const activeList = () => state.lists[state.activeId] || null;
 
 // The most recently changed list, to open when the current one goes away.
 export const newestListId = () =>
-  Object.values(state.lists).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0]?.id || null;
+  Object.values(state.lists)
+    .filter((l) => !l.archived)
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0]?.id || null;

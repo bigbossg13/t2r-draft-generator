@@ -7,6 +7,7 @@ import { recompute, renderList, renderListMeta } from './list-view.js?v=__BUILD_
 import { persistLists, renderSavedLists } from './lists.js?v=__BUILD__';
 import { renderSlffTeam } from './settings.js?v=__BUILD__';
 import { K, activeList, newestListId, save, state } from './store.js?v=__BUILD__';
+import { onBoardTags, setTag } from './tags.js?v=__BUILD__';
 
 export function renderTeamRow() {
   const row = $('#teamRow');
@@ -95,6 +96,7 @@ export async function connectTeam() {
           applySlffKey();
           if ($('#settingsDlg').open) renderSlffTeam();
         },
+        onTags: onBoardTags,
         onStatus(online, err) {
           state.teamOnline = online;
           renderTeamRow();
@@ -163,9 +165,11 @@ async function joinTeam() {
     state.settings.name = name;
     save(K.settings, state.settings);
     $('#teamDlg').close();
+    const myTags = { ...state.tags };
     await connectTeam();
     if (state.teamCtl) {
       for (const [t, v] of Object.entries(state.notes)) state.teamCtl.setNote(t, v); // share this browser's notes
+      for (const [t, tag] of Object.entries(myTags)) if (!state.tags[t]) setTag(+t, tag);
       toast('Joined the team board');
     }
   } catch (e) {

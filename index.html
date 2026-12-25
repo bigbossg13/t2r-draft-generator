@@ -25,6 +25,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <button class="pill" id="draftsBtn" title="Every SLFF draft we're in">Drafts</button>
       <button class="pill" id="dataStatus" title="Data sources">
         <span class="dot"></span><span id="dataStatusText">Loading data…</span>
       </button>
@@ -128,6 +129,7 @@
           </label>
           <p class="hint">Desirability = weighted sum of each metric min-max scaled to 0–100 within the pool (T2R AutoRank). Shooter EPA = avg normalized EPA of 2024 &amp; 2026; pick/place = 2023 &amp; 2025, with 2025–26 weighted by the recent-seasons slider (default ×2).</p>
           <button class="ghost wide" id="awardsBtn">Award points…</button>
+          <button class="ghost wide" id="checkFormulaBtn" title="How well would these settings have picked in 2025 and 2026?">Test on past seasons…</button>
           <button class="ghost wide" id="rerankBtn" title="Re-sort the open list with the current formula">Re-rank open list</button>
           <p class="hint" id="rankMsg" role="status"></p>
         </details>
@@ -152,11 +154,14 @@
               <span class="save-state" id="saveState">Saved</span>
               <button class="ghost sm hidden" id="shareBtn" title="Move this list to the shared team board">Share to team</button>
               <button class="ghost sm" id="slffBtn" title="Mark teams already drafted on slff.brennanbibic.com">Link SLFF draft</button>
+              <button class="ghost sm" id="draftModeBtn" title="Full-screen view with only the clock, next pick and list">Draft mode</button>
               <div class="menu-wrap">
                 <button class="ghost sm" id="moreMenuBtn" aria-label="More list actions" aria-expanded="false" aria-controls="moreMenu">⋯</button>
                 <div class="popover menu hidden" id="moreMenu">
                   <button id="dupBtn">Duplicate list</button>
                   <button id="exportCsvBtn">Download CSV</button>
+                  <button id="historyBtn">Earlier versions…</button>
+                  <button id="archiveBtn">Archive list</button>
                   <button class="danger" id="deleteBtn">Delete list…</button>
                 </div>
               </div>
@@ -175,6 +180,12 @@
             <label class="toggle">
               <input type="checkbox" id="hidePicked" /><span class="track"></span><span>Hide taken</span>
             </label>
+            <select id="tagFilter" aria-label="Show teams with a tag">
+              <option value="">All tags</option>
+              <option value="must">Must have</option>
+              <option value="sleeper">Sleeper</option>
+              <option value="avoid">Avoid</option>
+            </select>
             <select id="metric" title="What the 2023–2026 columns show" aria-label="What the season columns show">
               <option value="norm">Normalized EPA</option>
               <option value="epa">EPA (points)</option>
@@ -196,7 +207,7 @@
                   <input id="copyLimit" type="number" min="0" placeholder="All available" />
                 </label>
                 <label class="check"><input type="checkbox" id="copyNumbered" /> Number the lines</label>
-                <p class="hint">Copies only team numbers of teams still available, in list order.</p>
+                <p class="hint">Copies only team numbers of teams still available, in list order. Teams tagged Avoid are left out.</p>
               </div>
             </div>
           </div>
@@ -241,6 +252,32 @@
     </main>
   </div>
 
+  <!-- Draft mode -->
+  <section class="draft-mode hidden" id="draftMode" aria-label="Draft mode">
+    <header class="dm-head">
+      <h2 id="dmTitle"></h2>
+      <div class="row-gap">
+        <button class="ghost" id="dmRefresh">Check now</button>
+        <button class="ghost" id="dmCopy">Copy list</button>
+        <button class="ghost" id="dmExit">Exit<span class="dm-wide"> draft mode</span></button>
+      </div>
+    </header>
+    <div class="dm-clock" id="dmClock" role="status"></div>
+    <div class="dm-grid">
+      <div>
+        <div class="dm-next" id="dmNext"></div>
+        <div class="dm-ours" id="dmOurs"></div>
+      </div>
+      <div class="dm-board">
+        <input id="dmSearch" type="search" placeholder="Search team # or name" aria-label="Search teams" autocomplete="off" />
+        <ul class="dm-list" id="dmList"></ul>
+        <p class="hint" id="dmMore"></p>
+      </div>
+    </div>
+  </section>
+
+  <div class="compare-bar hidden" id="compareBar" role="region" aria-label="Teams to compare"></div>
+
   <!-- Team drawer -->
   <aside class="drawer" id="drawer" aria-hidden="true">
     <div class="drawer-head">
@@ -283,7 +320,7 @@
   <dialog id="slffDlg" class="dlg">
     <form method="dialog">
       <h2>Link SLFF draft</h2>
-      <p class="hint">Teams drafted on slff.brennanbibic.com are marked off this list automatically. While the list is open and the draft is live, picks are checked every 15 seconds from 5 to 8 PM Pacific and hourly otherwise. Your own picks and notes aren't changed.</p>
+      <p class="hint">Teams drafted on slff.brennanbibic.com are marked off this list automatically. While the list is open and the draft is live, picks are checked every 15 seconds from 5 to 8 PM Pacific, or later if that night's picks are still going, and hourly otherwise. Your own picks and notes aren't changed.</p>
       <label class="field"><span>League</span><select id="slffLeague"></select></label>
       <label class="field"><span>Draft</span><select id="slffDraft"></select></label>
       <label class="field"><span>Our team <em class="hint">highlights our picks and tells you when we're on the clock</em></span><select id="slffOurs"></select></label>
@@ -317,11 +354,17 @@
         <span class="hint" id="slffTeamMsg"></span>
         <button type="button" class="ghost" id="slffTeamRemove">Remove from team board</button>
       </div>
-      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Shared keys live on the passcode-protected team board; unshared ones stay only in this browser. Never put it in the repo. During a live draft, picks are checked every 15 seconds from 5 to 8 PM Pacific and hourly otherwise. The team board shares each check, so a full team uses no more requests than one person.</p>
+      <p class="hint">slff.brennanbibic.com needs a free key: message Brennan on the Fantasy First Discord. Shared keys live on the passcode-protected team board; unshared ones stay only in this browser. Never put it in the repo. During a live draft, picks are checked every 15 seconds from 5 to 8 PM Pacific, or later if that night's picks are still going, and hourly otherwise. The team board shares each check, so a full team uses no more requests than one person.</p>
       <div class="row-gap">
         <button type="button" class="ghost" id="testSlffBtn">Test key</button>
         <span class="hint" id="slffKeyMsg"></span>
       </div>
+      <h3>Draft alerts</h3>
+      <label class="check"><input type="checkbox" id="alertsOn" /> Tell me when our turn is coming in any draft</label>
+      <label class="field inline alerts-away"><span>First alert</span>
+        <select id="alertsAway"><option value="1">1 pick away</option><option value="2">2 picks away</option><option value="3">3 picks away</option><option value="5">5 picks away</option></select>
+      </label>
+      <p class="hint" id="alertsMsg" role="status"></p>
       <div class="dlg-actions">
         <button value="cancel" class="ghost">Close</button>
         <button value="ok" class="primary" id="saveKeyBtn">Save</button>
@@ -340,6 +383,49 @@
         <button type="button" class="primary" id="loadTbaBtn">Load OPR &amp; awards (TBA)</button>
         <button value="cancel" class="ghost">Close</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="draftsDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h2>All drafts</h2>
+      <div id="draftsBody"></div>
+      <p class="hint">During draft hours each live draft refreshes every minute or two, sooner when our turn is close.</p>
+      <div class="dlg-actions"><button value="cancel" class="ghost">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="rostersDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h2 id="rostersTitle"></h2>
+      <p class="hint" id="rostersNote"></p>
+      <div id="rostersBody"></div>
+      <div class="dlg-actions"><button value="cancel" class="ghost">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="compareDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h2>Compare teams</h2>
+      <div id="compareBody"></div>
+      <div class="dlg-actions"><button value="cancel" class="ghost">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="historyDlg" class="dlg">
+    <form method="dialog">
+      <h2>Earlier versions</h2>
+      <div id="historyBody"></div>
+      <div class="dlg-actions"><button value="cancel" class="ghost">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="checkDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h2>Formula check</h2>
+      <p class="hint">Each test ranks teams using only the seasons before the one shown, then adds up the event points its top picks went on to earn. 100% would mean picking the best possible teams with hindsight. Regionals use the top 100 teams, districts the top 35% of each district. Points are TBA's district-style points from each team's first two events, which are close to SLFF scoring but not the same.</p>
+      <div id="checkBody"></div>
+      <div class="dlg-actions"><button value="cancel" class="ghost">Close</button></div>
     </form>
   </dialog>
 

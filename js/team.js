@@ -47,7 +47,7 @@ const friendly = (e) =>
 export async function boardExists(key) {
   const { db, d } = await sdk();
   try {
-    return (await d.get(d.ref(db, `boards/${key}/meta`))).exists();
+    return (await d.get(d.ref(db, `boards/${key}/meta/createdAt`))).exists();
   } catch (e) {
     throw friendly(e);
   }
@@ -74,6 +74,7 @@ const FIELDS = [
   'notes',
   'pool',
   'slff',
+  'archived',
 ];
 export function strip(l) {
   const o = {};
@@ -85,7 +86,8 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Three-way merge: what I changed since `base` wins, everything else comes from `theirs`.
 function merge(base, mine, theirs) {
   const out = JSON.parse(JSON.stringify(theirs));
-  for (const f of ['name', 'notes', 'doubleMode', 'pool', 'slff']) if (!same(mine[f], base[f])) out[f] = mine[f];
+  for (const f of ['name', 'notes', 'doubleMode', 'pool', 'slff', 'archived'])
+    if (!same(mine[f], base[f])) out[f] = mine[f];
   if (!same(mine.order, base.order)) {
     // Keep my ordering, but keep teams they added and drop teams they removed.
     const had = new Set(base.order),
@@ -121,8 +123,10 @@ function merge(base, mine, theirs) {
   return out;
 }
 
+const KEEP_VERSIONS = 30; // per list
+
 /* ---------- live sync ---------- */
-// h: { getList(id), onList(id, list|null, meta), onNote(team, text|null), onPresence(names), onSlffKey(key), onStatus(online), onReady() }
+// h: { getList(id), onList(id, list|null, meta), onNote(team, text|null), onPresence(names), onSlffKey(key), onTags({team: tag}), onStatus(online), onReady() }
 export async function startSync(key, me, h) {
   const { db, d } = await sdk();
   const root = `boards/${key}`;
@@ -203,6 +207,14 @@ export async function startSync(key, me, h) {
     ),
   );
 
+  offs.push(
+    d.onValue(
+      R('meta/tags'),
+      (s) => h.onTags?.(s.val() || {}),
+      () => {},
+    ),
+  );
+
   // Shared SLFF checks: the whole team uses one API key (20 requests a minute), so whoever claims a
   // draft first fetches it and everyone else gets the result from here. Times are server time.
   let skew = 0;
@@ -211,12 +223,11 @@ export async function startSync(key, me, h) {
       skew = s.val() || 0;
     }),
   );
-  let offLive = null,
-    liveId = null;
+  const live = new Map(); // draftId -> stop following
 
   let ready = false;
   try {
-    await Promise.all([d.get(R('lists')), d.get(R('notes'))]);
+    await Promise.all([d.get(R('lists')), d.get(R('notes')), d.get(R('meta/tags'))]);
   } catch (e) {
     offs.forEach((f) => f());
     throw friendly(e);
@@ -245,7 +256,8 @@ export async function startSync(key, me, h) {
       rev = rid();
     inflight.set(id, rev);
     let result = mine,
-      gone = false;
+      gone = false,
+      before = null;
     try {
       const res = await d.runTransaction(
         R(`lists/${id}`),
@@ -255,6 +267,7 @@ export async function startSync(key, me, h) {
             return;
           } // deleted by someone else
           gone = false;
+          before = cur;
           result = cur && base && cur.rev !== base.rev ? merge(base.obj, mine, JSON.parse(cur.json)) : mine;
           return { json: JSON.stringify(result), rev, by: name, at: Date.now() };
         },
@@ -262,6 +275,7 @@ export async function startSync(key, me, h) {
       );
       if (res.committed) {
         bases.set(id, { rev, obj: result });
+        keepVersion(id, before);
         const now = h.getList(id);
         if (now && !same(strip(now), mine)) {
           give(id, merge(mine, strip(now), result), { by: name, at: Date.now() });
@@ -279,6 +293,32 @@ export async function startSync(key, me, h) {
     }
   }
 
+  // Before a save replaces a list, keep what was there: always when someone else saved it, and at most
+  // every two minutes for a run of our own edits.
+  const lastKept = new Map();
+  let kept = 0;
+  async function keepVersion(id, was) {
+    if (!was?.json || (was.by === name && Date.now() - (lastKept.get(id) || 0) < 120e3)) return;
+    lastKept.set(id, Date.now());
+    const at = +was.at || Date.now();
+    try {
+      await d.set(R(`meta/history/${id}/${String(at).padStart(14, '0')}-${was.rev}`), {
+        json: was.json,
+        by: was.by || '',
+        at,
+      });
+      if (++kept % 10 === 0) {
+        const keys = [];
+        (await d.get(d.query(R(`meta/history/${id}`), d.orderByKey()))).forEach((c) => {
+          keys.push(c.key);
+        });
+        for (const k of keys.slice(0, -KEEP_VERSIONS)) d.remove(R(`meta/history/${id}/${k}`)).catch(() => {});
+      }
+    } catch (e) {
+      console.warn('version not kept', e);
+    }
+  }
+
   const noteTimers = new Map();
   return {
     pushList: (id) => schedule(id),
@@ -286,6 +326,7 @@ export async function startSync(key, me, h) {
       clearTimeout(timers.get(id));
       bases.delete(id);
       await d.remove(R(`lists/${id}`));
+      d.remove(R(`meta/history/${id}`)).catch(() => {});
     },
     setNote(team, text) {
       clearTimeout(noteTimers.get(team));
@@ -298,29 +339,53 @@ export async function startSync(key, me, h) {
         ),
       );
     },
+    setTag: (team, tag) =>
+      d.set(R(`meta/tags/${team}`), tag).catch((e) => {
+        throw friendly(e);
+      }),
+    // Earlier versions of a list, newest first: [{ by, at, list }].
+    async versions(id) {
+      const s = await d.get(d.query(R(`meta/history/${id}`), d.orderByKey(), d.limitToLast(KEEP_VERSIONS)));
+      const out = [];
+      s.forEach((c) => {
+        try {
+          const v = c.val();
+          out.unshift({ by: String(v.by || 'Someone'), at: +v.at || 0, list: strip(JSON.parse(v.json)) });
+        } catch {
+          /* skip an unreadable version */
+        }
+      });
+      return out;
+    },
     setSlffKey: (k) =>
       d.set(R('meta/slffKey'), (k || '').trim().slice(0, 200) || null).catch((e) => {
         throw friendly(e);
       }),
-    // Follow the team's latest result for one draft; cb gets { ...draft state, at } in this browser's clock.
-    watchSlff(id, cb) {
-      if (id === liveId) return;
-      offLive?.();
-      offLive = null;
-      liveId = id;
-      if (!id) return;
-      offLive = d.onValue(
-        R(`meta/slffLive/${id}`),
-        (s) => {
-          try {
-            const v = JSON.parse(s.val());
-            if (v) cb(id, { ...v, at: v.at - skew });
-          } catch {
-            /* ignore bad data */
-          }
-        },
-        () => {},
-      );
+    // Follow the team's latest result for these drafts; cb gets (id, { ...draft state, at } in this browser's clock).
+    watchSlff(ids, cb) {
+      for (const [id, off] of live)
+        if (!ids.includes(id)) {
+          off();
+          live.delete(id);
+        }
+      for (const id of ids) {
+        if (live.has(id)) continue;
+        live.set(id, () => {}); // a cached value can call back before onValue returns
+        const off = d.onValue(
+          R(`meta/slffLive/${id}`),
+          (s) => {
+            try {
+              const v = JSON.parse(s.val());
+              if (v) cb(id, { ...v, at: v.at - skew });
+            } catch {
+              /* ignore bad data */
+            }
+          },
+          () => {},
+        );
+        if (live.has(id)) live.set(id, off);
+        else off();
+      }
     },
     // True if nobody on the team has checked this draft in the last `gap` ms: the caller should fetch it.
     async claimSlff(id, gap) {
@@ -334,6 +399,13 @@ export async function startSync(key, me, h) {
       );
       return res.committed;
     },
+    // The season's list of drafts, so teammates don't each ask SLFF for it. Good for an hour.
+    async sharedDrafts() {
+      const v = JSON.parse((await d.get(R('meta/slffLive/list'))).val() || 'null');
+      return Array.isArray(v?.drafts) && Date.now() + skew - v.at < 3600e3 ? v.drafts : null;
+    },
+    shareDrafts: (drafts) =>
+      d.set(R('meta/slffLive/list'), JSON.stringify({ at: Date.now() + skew, drafts })).catch((e) => console.warn(e)),
     releaseSlff: (id) => d.remove(R(`meta/slffPoll/${id}`)).catch(() => {}),
     shareSlff: (id, v) =>
       d.set(R(`meta/slffLive/${id}`), JSON.stringify({ ...v, at: v.at + skew })).catch((e) => console.warn(e)),
@@ -347,7 +419,7 @@ export async function startSync(key, me, h) {
     },
     stop() {
       offs.forEach((f) => f());
-      offLive?.();
+      live.forEach((off) => off());
       timers.forEach(clearTimeout);
       d.remove(pres).catch(() => {});
     },

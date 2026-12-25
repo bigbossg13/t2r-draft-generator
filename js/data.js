@@ -74,6 +74,7 @@ export async function initData() {
     d.meta.tbaAt = tbaSrc.meta.tbaAt;
     d.meta.tbaYears = tbaSrc.meta.tbaYears || [];
   }
+  d.points = snap?.points || cached?.points || {};
   const m13Src = pick(cached, snap, 'm13At');
   if (m13Src?.epaM13) {
     for (const y of YEARS) d.epaM13[y] = m13Src.epaM13[y] || {};

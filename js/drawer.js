@@ -3,8 +3,12 @@ import { GAME_NAMES, GAME_TYPES, YEARS } from './api.js?v=__BUILD__';
 import { REGION_YEAR } from './regions.js?v=__BUILD__';
 import { hasTba, scoreTeams } from './scoring.js?v=__BUILD__';
 import { $, esc, fmt } from './dom.js?v=__BUILD__';
+import { inCompare } from './compare.js?v=__BUILD__';
+import { oddsLine } from './next-pick.js?v=__BUILD__';
+import { listOdds } from './odds.js?v=__BUILD__';
 import { eventName, poolPlays, teamRegionEvents } from './pools.js?v=__BUILD__';
 import { K, activeList, ratingData, save, state, useM13 } from './store.js?v=__BUILD__';
+import { tagPicker } from './tags.js?v=__BUILD__';
 
 export let drawerTeam = null;
 
@@ -31,18 +35,18 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && drawerTeam != null) closeDrawer();
 });
 
-function trendChart(r) {
-  const W = 400,
-    H = 190,
+// Y-axis range that fits all of these teams.
+export function trendRange(rows) {
+  const vals = rows.flatMap((r) => YEARS.map((y) => r.years[y].norm)).filter((v) => v != null);
+  return [Math.floor(Math.min(1300, ...vals) / 100) * 100, Math.ceil(Math.max(1900, ...vals) / 100) * 100];
+}
+
+export function trendChart(r, [lo, hi] = trendRange([r]), W = 400) {
+  const H = 190,
     L = 40,
     R = 16,
     T = 22,
     B = 26;
-  const vals = YEARS.map((y) => r.years[y].norm).filter((v) => v != null);
-  let lo = Math.min(1300, ...vals),
-    hi = Math.max(1900, ...vals);
-  lo = Math.floor(lo / 100) * 100;
-  hi = Math.ceil(hi / 100) * 100;
   const X = (i) => L + (i * (W - L - R)) / (YEARS.length - 1);
   const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Normalized EPA by season">`;
@@ -67,7 +71,7 @@ function trendChart(r) {
         : `${y} · did not compete`;
     s += `<rect class="hit" x="${X(i) - 30}" y="${T - 10}" width="60" height="${H - T - B + 20}" data-tip="${esc(tip)}"/>`;
   });
-  return s + '</svg><div class="tip" id="chartTip"></div>';
+  return s + '</svg><div class="tip"></div>';
 }
 
 export function renderDrawer(team) {
@@ -95,7 +99,11 @@ export function renderDrawer(team) {
   const delta = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}`);
   const ap = r.awardPts || {};
   const rank = l ? l.order.indexOf(team) + 1 : null;
+  const odds = listOdds(l),
+    p = odds?.of(team);
   $('#dBody').innerHTML = `
+    <div class="d-tools">${tagPicker(team)}<button class="ghost sm" data-compare="${team}">${inCompare(team) ? 'Remove from compare' : 'Add to compare'}</button></div>
+    ${p == null ? '' : `<p class="np-odds">${oddsLine(odds, team)}</p>`}
     <div class="stat-grid">
       <div class="stat"><div class="k">Desirability${r.playMult > 1 ? ` <span class="chip">2-Play ×${r.playMult}</span>` : ''}</div><div class="v">${r.score == null ? '—' : fmt(r.score)}${r.playMult > 1 && r.baseScore != null ? `<span class="hint"> (${fmt(r.baseScore)} base)</span>` : ''}</div></div>
       <div class="stat"><div class="k"><span class="gt shooter"></span>Shooter EPA</div><div class="v">${fmt(r.shooterEpa, 0)}</div></div>
@@ -144,8 +152,11 @@ export function renderDrawer(team) {
       if (!state.notes[team] && dot) dot.remove();
     }
   };
-  const wrap = $('#chartWrap'),
-    tip = $('#chartTip');
+  watchChartTips($('#chartWrap'));
+}
+
+export function watchChartTips(wrap) {
+  const tip = wrap.querySelector('.tip');
   wrap.addEventListener('pointermove', (e) => {
     const h = e.target.closest('[data-tip]');
     if (!h) return tip.classList.remove('show');

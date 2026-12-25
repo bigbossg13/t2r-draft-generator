@@ -159,7 +159,7 @@ export function scoreTeams(teams, data, scoring, awardsCfg, plays = null) {
   const compiled = compile(aw);
   const oprPct = oprPercentiles(data);
   const tba = hasTba(data);
-  const yw = (y) => (y >= RECENT_FROM ? Math.max(0, Number(s.recentWeight) || 1) : 1);
+  const yw = (y) => (y >= (s.recentFrom ?? RECENT_FROM) ? Math.max(0, Number(s.recentWeight) || 1) : 1);
   const ywSum = YEARS.reduce((sum, y) => sum + yw(y), 0);
 
   const rows = teams.map((team) => {

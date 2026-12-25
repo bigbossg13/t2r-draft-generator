@@ -65,9 +65,25 @@ How often it checks, while the list is open:
 | When | Live draft | Not started yet |
 | --- | --- | --- |
 | 5 to 8 PM Pacific | every 15 seconds | every minute |
+| After 8 PM, while picks are still being made (2 AM at the latest) | every 15 seconds | hourly |
 | Rest of the day | hourly | hourly |
 
 Closed and Finalized drafts are saved in the browser and never checked again. SLFF allows 20 requests a minute per key, so on the team board one browser does each check and shares the result with everyone through `meta/slffLive`. Click "updated …" in the draft bar to check right away.
+
+**Drafts** in the top bar shows every draft we're in. Together those get at most one request every 5 seconds for the whole team, with drafts where our turn is close going first.
+
+## Draft night
+
+- **Draft mode** is a full-screen view with the clock, next pick, search and list. It opens by itself when the open list's draft is picking, and stays closed for the day once you exit it.
+- **Will they last?** Percentages show the chance a team is still available at our next turn. `js/snake.js` simulates the picks before ours. The spread was fitted to 311 real picks from the first five 2027 district drafts; checked against those same picks, teams given about 30% lasted 32% of the time and teams given about 70% lasted 68–73%.
+- **Alerts** (Settings) play a sound and show a browser notification when our turn is close in any draft. The site has to be open in a tab. Phone browsers show the message on the page only.
+- **Tags** (Must have, Sleeper, Avoid) are shared through `meta/tags`. Avoid teams are skipped by the next-pick card and left out of Copy for Discord.
+- **Compare rosters** in the draft bar scores every fantasy team's picks with our formula.
+- **Earlier versions** (⋯ menu) keeps up to about 30 past saves of each team list in `meta/history`. **Archive list** folds old lists away for everyone.
+
+## Formula check
+
+**Formula → Test on past seasons** ranks 2025 and 2026 teams using only the seasons before, then measures how many event points the top picks went on to earn. The points are TBA's district-style event points from each team's first two regionals or district events, added to the snapshot at build time.
 
 ## Team board (shared lists)
 
@@ -95,5 +111,9 @@ Plain ES modules with no build step. The deploy swaps `__BUILD__` in each import
 | `js/lists.js`, `js/picks.js`, `js/transfer.js` | Saved lists; marking teams taken; Discord copy, CSV and backups |
 | `js/list-view.js`, `js/table.js`, `js/next-pick.js`, `js/drawer.js` | The list, its sorting and dragging, the next-pick card, team details |
 | `js/slff.js`, `js/draft.js`, `js/draft-link.js` | SLFF requests; following a live draft; linking a list to one |
+| `js/draft-mode.js`, `js/all-drafts.js`, `js/alerts.js`, `js/rosters.js` | Draft mode; the all-drafts page; turn alerts; roster comparison |
+| `js/snake.js`, `js/odds.js` | Snake order and survival odds; showing them for a list |
+| `js/tags.js`, `js/compare.js`, `js/history.js` | Shared tags; side-by-side teams; earlier versions |
+| `js/backtest.js`, `js/formula-check.js` | The formula check and its window |
 | `js/team.js`, `js/board.js` | Firebase sync; the team board window |
 | `scripts/` | Builds the data snapshot and syncs regions from the league sheet |

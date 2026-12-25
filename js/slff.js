@@ -37,15 +37,19 @@ export async function fetchDraft(draftId) {
       name: t.team?.friendly_name || t.team_short || '',
       slot: t.slot,
     };
-  return {
-    name: d.draft?.draft_name,
-    teams,
-    ...normStatus(
-      d.status,
-      d.current,
-      (d.draftPicks || []).filter((p) => p.assigned_team_id != null),
-    ),
+  // This endpoint gives each pick's round, not its number; in a snake that's enough to work it out.
+  const order = Object.keys(teams).sort((a, b) => teams[a].slot - teams[b].slot),
+    size = order.length;
+  const number = (p) => {
+    const i = order.indexOf(String(p.assigned_team_id)),
+      round = p.assigned_team_slot;
+    return i < 0 || round == null ? null : round * size + (round % 2 ? size - i : i + 1);
   };
+  const picks = (d.draftPicks || [])
+    .filter((p) => p.assigned_team_id != null)
+    .map((p) => ({ ...p, pick_number: p.pick_number ?? number(p) }));
+  const rounds = (d.draft?.round_counts || []).reduce((a, b) => a + b, 0);
+  return { name: d.draft?.draft_name, teams, ...normStatus(d.status, d.current, picks, rounds * size || null) };
 }
 
 export async function fetchDraftStatus(draftId) {

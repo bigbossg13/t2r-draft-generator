@@ -20,8 +20,16 @@ const currentLeague = () => slffLeagues?.find((x) => x.is_active && /slff/i.test
 // "2027ont" -> "ont"; empty for lists that aren't a district.
 const districtCode = (l) => (l.pool?.type === 'district' ? String(l.pool.value).replace(/^\d{4}/, '') : '');
 
-const findOurTeam = (teams) =>
+export const findOurTeam = (teams) =>
   +(Object.entries(teams).find(([, t]) => /t2r|tractor/i.test(`${t.short} ${t.name}`))?.[0] || 0) || null;
+
+// Every draft in the current league season: [{ id, draft_name, status, start_time }].
+export async function currentDrafts() {
+  await loadLeagues();
+  const lg = currentLeague();
+  if (!lg) return [];
+  return (slffDraftLists[lg.id] ||= await fetchLeagueDrafts(lg.id));
+}
 
 // Region and 2027 district lists link themselves to the matching draft in the current SLFF league.
 // Unlinking sets l.slff = false, which stops this from re-linking that list.

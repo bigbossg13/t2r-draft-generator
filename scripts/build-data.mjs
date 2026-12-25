@@ -90,20 +90,29 @@ const key = process.env.TBA_KEY;
 if (key) {
   try {
     const opr = {},
-      awards = {};
+      awards = {},
+      points = {};
     for (const y of YEARS) {
       process.stdout.write(`TBA ${y}… `);
-      const r = await fetchTbaYear(y, key);
+      const r = await fetchTbaYear(y, key, null, y >= 2025); // event points for the formula check
       opr[y] = r.opr;
       awards[y] = r.awards;
-      console.log(Object.keys(r.opr).length, 'OPR teams,', Object.keys(r.awards).length, 'award winners');
+      if (Object.keys(r.points).length) points[y] = r.points;
+      console.log(
+        Object.keys(r.opr).length,
+        'OPR teams,',
+        Object.keys(r.awards).length,
+        'award winners,',
+        Object.keys(r.points).length,
+        'with event points',
+      );
     }
-    Object.assign(out, { opr, awards });
+    Object.assign(out, { opr, awards, points: { ...prev?.points, ...points } });
     out.meta.tbaAt = new Date().toISOString();
     out.meta.tbaYears = [...YEARS];
   } catch (e) {
     console.log(`\nTBA OPR/awards failed: ${e.message}`);
-    keep('OPR & awards', ['opr', 'awards'], ['tbaAt', 'tbaYears']);
+    keep('OPR & awards', ['opr', 'awards', 'points'], ['tbaAt', 'tbaYears']);
   }
   try {
     out.districts = await fetchDistrictRosters(REGION_YEAR, key);
@@ -126,7 +135,7 @@ if (key) {
   }
 } else {
   console.log('TBA_KEY not set — keeping previous OPR, awards and district rosters if any.');
-  keep('OPR & awards', ['opr', 'awards'], ['tbaAt', 'tbaYears']);
+  keep('OPR & awards', ['opr', 'awards', 'points'], ['tbaAt', 'tbaYears']);
   keep('district rosters', ['districts'], ['regionsAt']);
 }
 

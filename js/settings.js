@@ -2,6 +2,7 @@
 import { validateTbaKey } from './api.js?v=__BUILD__';
 import { hasTba } from './scoring.js?v=__BUILD__';
 import { fetchLeagues, setSlffKey } from './slff.js?v=__BUILD__';
+import { renderAlertSettings } from './alerts.js?v=__BUILD__';
 import { renderDataSummary } from './data.js?v=__BUILD__';
 import { $, toast } from './dom.js?v=__BUILD__';
 import { applySlffKey, slffKeyInUse } from './draft.js?v=__BUILD__';
@@ -25,6 +26,7 @@ export function openSettings() {
   $('#keyMsg').textContent = '';
   $('#slffKeyMsg').textContent = '';
   renderSlffTeam();
+  renderAlertSettings();
   $('#settingsDlg').showModal();
 }
 

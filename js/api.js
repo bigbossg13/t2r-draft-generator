@@ -149,29 +149,41 @@ export async function fetchMatch13Year(year, key, sb = {}) {
 }
 
 /**
- * OPR + awards for a season from TBA (one request per event for each).
- * Returns { opr: {team: [maxOPR, avgOPR, events]}, awards: {team: [[awardType, name, eventKey, eventType]]} }
+ * OPR + awards for a season from TBA (one request per event for each), plus event points when withPoints is set.
+ * Returns { opr: {team: [maxOPR, avgOPR, events]}, awards: {team: [[awardType, name, eventKey, eventType]]},
+ *   points: {team: [district-style event points from its first two events, events played, 'r'egional | 'd'istrict]} }
  */
-export async function fetchTbaYear(year, key, onProgress) {
+export async function fetchTbaYear(year, key, onProgress, withPoints = false) {
   const h = tbaAuth(key);
   const events = (await getJSON(`${TBA}/events/${year}/simple`, h)) || [];
   // Awards come from every event (matches AutoRank, which uses each team's full award history);
   // OPR only from official events.
   const oprAcc = {},
-    awards = {};
+    awards = {},
+    played = {};
   await pool(
     events,
     8,
     async (ev) => {
-      const [o, a] = await Promise.all([
+      const [o, a, p] = await Promise.all([
         OFFICIAL_EVENT_TYPES.has(ev.event_type) ? getJSON(`${TBA}/event/${ev.key}/oprs`, h).catch(() => null) : null,
         getJSON(`${TBA}/event/${ev.key}/awards`, h).catch(() => null),
+        // regionals (0) and district events (1) only: what a fantasy season counts before championships
+        withPoints && ev.event_type <= 1
+          ? getJSON(`${TBA}/event/${ev.key}/district_points`, h).catch(() => null)
+          : null,
       ]);
       for (const [tk, v] of Object.entries(o?.oprs || {})) {
         if (v == null || !Number.isFinite(v)) continue;
         const t = tk.replace('frc', '');
         (oprAcc[t] ||= []).push(v);
       }
+      for (const [tk, v] of Object.entries(p?.points || {}))
+        (played[tk.replace('frc', '')] ||= []).push({
+          date: ev.start_date || '',
+          type: ev.event_type,
+          pts: v.total || 0,
+        });
       for (const aw of a || []) {
         for (const rec of aw.recipient_list || []) {
           if (!rec.team_key) continue;
@@ -186,7 +198,13 @@ export async function fetchTbaYear(year, key, onProgress) {
   for (const [t, arr] of Object.entries(oprAcc)) {
     opr[t] = [r2(Math.max(...arr)), r2(arr.reduce((s, x) => s + x, 0) / arr.length), arr.length];
   }
-  return { opr, awards };
+  const points = {};
+  for (const [t, evs] of Object.entries(played)) {
+    evs.sort((a, b) => a.date.localeCompare(b.date));
+    const total = evs.slice(0, 2).reduce((s, e) => s + e.pts, 0);
+    points[t] = [total, evs.length, evs.some((e) => e.type === 1) ? 'd' : 'r'];
+  }
+  return { opr, awards, points };
 }
 
 /** Team numbers attending an event. Tries TBA (needs key, covers offseason events), then Statbotics. */
