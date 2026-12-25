@@ -8,14 +8,21 @@
 // Writes data/regions-2027.csv (the sheet as used) and js/region-rosters.js.
 import { readFile, writeFile } from 'node:fs/promises';
 
-const SHEET_CSV = 'https://docs.google.com/spreadsheets/d/1XZ0GNyCfer7sDy3pMWvhdpDqlytI88S72g9gsvD_xcM/export?format=csv&gid=549567871';
+const SHEET_CSV =
+  'https://docs.google.com/spreadsheets/d/1XZ0GNyCfer7sDy3pMWvhdpDqlytI88S72g9gsvD_xcM/export?format=csv&gid=549567871';
 const root = new URL('../', import.meta.url);
 
 const csv = process.argv[2]
   ? await readFile(process.argv[2], 'utf8')
-  : await fetch(SHEET_CSV).then((r) => { if (!r.ok) throw new Error(`Sheet download failed: ${r.status}`); return r.text(); });
+  : await fetch(SHEET_CSV).then((r) => {
+      if (!r.ok) throw new Error(`Sheet download failed: ${r.status}`);
+      return r.text();
+    });
 
-const rows = csv.trim().split(/\r?\n/).map((l) => l.split(',').map((c) => c.trim()));
+const rows = csv
+  .trim()
+  .split(/\r?\n/)
+  .map((l) => l.split(',').map((c) => c.trim()));
 const regions = rows[0].filter(Boolean);
 const hdr = rows.findIndex((r) => r[0] === '1-Play');
 if (hdr < 0) throw new Error('No "1-Play" header row found in the Regions tab.');
@@ -25,14 +32,20 @@ const codes = {};
 let prev = null;
 try {
   ({ REGION_ROSTERS: prev } = await import(new URL('js/region-rosters.js', root)));
-  for (const teams of Object.values(prev)) for (const [t, [, c]] of Object.entries(teams)) codes[t] = [...new Set([...(codes[t] || []), ...c])].sort();
-} catch { /* first run */ }
+  for (const teams of Object.values(prev))
+    for (const [t, [, c]] of Object.entries(teams)) codes[t] = [...new Set([...(codes[t] || []), ...c])].sort();
+} catch {
+  /* first run */
+}
 
 const out = Object.fromEntries(regions.map((r) => [r, {}]));
 const seen = {};
 regions.forEach((region, i) => {
   for (const r of rows.slice(hdr + 1)) {
-    for (const [col, plays] of [[2 * i, 1], [2 * i + 1, 2]]) {
+    for (const [col, plays] of [
+      [2 * i, 1],
+      [2 * i + 1, 2],
+    ]) {
       const t = r[col];
       if (!t) continue;
       if (!/^\d+$/.test(t)) throw new Error(`Bad team "${t}" in ${region}`);
@@ -43,23 +56,35 @@ regions.forEach((region, i) => {
   }
 });
 
-const sorted = Object.fromEntries(Object.entries(out).map(([r, teams]) => [r, Object.fromEntries(Object.entries(teams).sort((a, b) => a[0] - b[0]))]));
+const sorted = Object.fromEntries(
+  Object.entries(out).map(([r, teams]) => [r, Object.fromEntries(Object.entries(teams).sort((a, b) => a[0] - b[0]))]),
+);
 
 // What changed since the last sync, in plain words.
 const where = (rosters) => {
   const m = {};
-  for (const [r, teams] of Object.entries(rosters || {})) for (const [t, [n]] of Object.entries(teams)) m[t] = `${r} ${n}-Play`;
+  for (const [r, teams] of Object.entries(rosters || {}))
+    for (const [t, [n]] of Object.entries(teams)) m[t] = `${r} ${n}-Play`;
   return m;
 };
-const before = where(prev), after = where(sorted);
+const before = where(prev),
+  after = where(sorted);
 const changes = [];
 for (const t of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort((a, b) => a - b)) {
   if (before[t] === after[t]) continue;
-  changes.push(!before[t] ? `${t}: added to ${after[t]}` : !after[t] ? `${t}: removed (was ${before[t]})` : `${t}: ${before[t]} → ${after[t]}`);
+  changes.push(
+    !before[t]
+      ? `${t}: added to ${after[t]}`
+      : !after[t]
+        ? `${t}: removed (was ${before[t]})`
+        : `${t}: ${before[t]} → ${after[t]}`,
+  );
 }
 for (const [r, teams] of Object.entries(sorted)) {
   const v = Object.values(teams);
-  console.log(`${r}: ${v.filter((x) => x[0] === 1).length} one-play + ${v.filter((x) => x[0] === 2).length} two-play = ${v.length}`);
+  console.log(
+    `${r}: ${v.filter((x) => x[0] === 1).length} one-play + ${v.filter((x) => x[0] === 2).length} two-play = ${v.length}`,
+  );
 }
 if (prev && !changes.length && Object.keys(prev).join() === Object.keys(sorted).join()) {
   console.log('No roster changes since the last sync.');
@@ -70,8 +95,10 @@ if (prev && !changes.length && Object.keys(prev).join() === Object.keys(sorted).
 const total = Object.keys(after).length;
 const problems = [];
 for (const [r, teams] of Object.entries(sorted)) if (!Object.keys(teams).length) problems.push(`${r} has no teams`);
-if (prev && changes.length > Math.max(25, 0.15 * Object.keys(before).length)) problems.push(`${changes.length} teams changed at once`);
-if (prev && total < 0.85 * Object.keys(before).length) problems.push(`team count dropped from ${Object.keys(before).length} to ${total}`);
+if (prev && changes.length > Math.max(25, 0.15 * Object.keys(before).length))
+  problems.push(`${changes.length} teams changed at once`);
+if (prev && total < 0.85 * Object.keys(before).length)
+  problems.push(`team count dropped from ${Object.keys(before).length} to ${total}`);
 if (problems.length && !process.env.FORCE) {
   console.error(`Not updating: ${problems.join('; ')}. Check the sheet, or rerun with FORCE=1 if this is intended.`);
   console.error(changes.slice(0, 40).join('\n'));
@@ -79,10 +106,12 @@ if (problems.length && !process.env.FORCE) {
 }
 
 await writeFile(new URL('data/regions-2027.csv', root), csv.trim() + '\n');
-await writeFile(new URL('js/region-rosters.js', root),
+await writeFile(
+  new URL('js/region-rosters.js', root),
   `// Final 2027 SLFF region rosters used for drafts — generated by scripts/freeze-regions.mjs\n` +
-  `// from the league sheet's Regions tab (data/regions-2027.csv).\n` +
-  `// Each entry: team -> [plays (1 = one regional, 2 = two), known 2027 event codes].\n` +
-  `export const REGION_ROSTERS = ${JSON.stringify(sorted)};\n`);
+    `// from the league sheet's Regions tab (data/regions-2027.csv).\n` +
+    `// Each entry: team -> [plays (1 = one regional, 2 = two), known 2027 event codes].\n` +
+    `export const REGION_ROSTERS = ${JSON.stringify(sorted)};\n`,
+);
 console.log(`${changes.length} change${changes.length === 1 ? '' : 's'}:\n${changes.join('\n')}`);
 if (process.env.CHANGES_FILE) await writeFile(process.env.CHANGES_FILE, changes.join('\n') + '\n');

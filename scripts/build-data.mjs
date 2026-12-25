@@ -3,25 +3,47 @@
 // If a source (Statbotics, TBA) is down, that part is copied from the previous snapshot instead,
 // so a bad day for an API never ships a site without data.
 import { writeFile, mkdir, readFile } from 'node:fs/promises';
-import { YEARS, fetchStatboticsYear, fetchMatch13Year, fetchTbaYear, fetchDistrictRosters, fetchEventNames } from '../js/api.js';
+import {
+  YEARS,
+  fetchStatboticsYear,
+  fetchMatch13Year,
+  fetchTbaYear,
+  fetchDistrictRosters,
+  fetchEventNames,
+} from '../js/api.js';
 import { REGION_YEAR, REGIONS } from '../js/regions.js';
 
 let prev = null;
 if (process.argv[2]) {
-  try { prev = JSON.parse(await readFile(process.argv[2], 'utf8')); console.log('Previous snapshot:', JSON.stringify(prev.meta)); }
-  catch (e) { console.log('No usable previous snapshot:', e.message); }
+  try {
+    prev = JSON.parse(await readFile(process.argv[2], 'utf8'));
+    console.log('Previous snapshot:', JSON.stringify(prev.meta));
+  } catch (e) {
+    console.log('No usable previous snapshot:', e.message);
+  }
 }
 const keep = (what, fields, metaFields) => {
-  if (!prev?.meta?.[metaFields[0]]) { console.log(`  …and no previous ${what} to fall back on.`); return; }
+  if (!prev?.meta?.[metaFields[0]]) {
+    console.log(`  …and no previous ${what} to fall back on.`);
+    return;
+  }
   for (const f of fields) out[f] = prev[f];
   for (const m of metaFields) out.meta[m] = prev.meta[m];
   console.log(`  …kept previous ${what} from ${prev.meta[metaFields[0]]}.`);
 };
 
-const out = { info: {}, epa: {}, opr: {}, awards: {}, districts: null, meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null } };
+const out = {
+  info: {},
+  epa: {},
+  opr: {},
+  awards: {},
+  districts: null,
+  meta: { epaAt: null, tbaAt: null, tbaYears: [], regionsAt: null },
+};
 
 try {
-  const info = {}, epa = {};
+  const info = {},
+    epa = {};
   for (const y of YEARS) {
     process.stdout.write(`Statbotics ${y}… `);
     const r = await fetchStatboticsYear(y);
@@ -59,17 +81,21 @@ if (m13Key) {
 if (!out.meta.epaAt && out.meta.m13At) {
   // No Statbotics data at all: run on Match 13 ratings. Team names come from TBA below if possible.
   console.log('Using Match 13 ratings as the EPA data.');
-  out.epa = out.epaM13; out.meta.epaAt = out.meta.m13At; out.meta.epaFrom = 'match13';
+  out.epa = out.epaM13;
+  out.meta.epaAt = out.meta.m13At;
+  out.meta.epaFrom = 'match13';
 }
 
 const key = process.env.TBA_KEY;
 if (key) {
   try {
-    const opr = {}, awards = {};
+    const opr = {},
+      awards = {};
     for (const y of YEARS) {
       process.stdout.write(`TBA ${y}… `);
       const r = await fetchTbaYear(y, key);
-      opr[y] = r.opr; awards[y] = r.awards;
+      opr[y] = r.opr;
+      awards[y] = r.awards;
       console.log(Object.keys(r.opr).length, 'OPR teams,', Object.keys(r.awards).length, 'award winners');
     }
     Object.assign(out, { opr, awards });
@@ -82,16 +108,22 @@ if (key) {
   try {
     out.districts = await fetchDistrictRosters(REGION_YEAR, key);
     out.meta.regionsAt = new Date().toISOString();
-    for (const [c, d] of Object.entries(out.districts)) console.log(`District ${REGION_YEAR}${c} (${d.name}): ${d.teams.length} teams`);
+    for (const [c, d] of Object.entries(out.districts))
+      console.log(`District ${REGION_YEAR}${c} (${d.name}): ${d.teams.length} teams`);
   } catch (e) {
     console.log(`TBA district rosters failed: ${e.message}`);
     keep('district rosters', ['districts'], ['regionsAt']);
   }
   try {
     out.eventNames = await fetchEventNames(REGION_YEAR, key);
-    const codes = Object.values(REGIONS).flat(), missing = codes.filter((c) => !out.eventNames[c]);
-    console.log(`Event names: ${Object.keys(out.eventNames).length}${missing.length ? `; no name for ${missing.join(', ')}` : ''}`);
-  } catch (e) { console.log(`TBA event names failed: ${e.message}`); }
+    const codes = Object.values(REGIONS).flat(),
+      missing = codes.filter((c) => !out.eventNames[c]);
+    console.log(
+      `Event names: ${Object.keys(out.eventNames).length}${missing.length ? `; no name for ${missing.join(', ')}` : ''}`,
+    );
+  } catch (e) {
+    console.log(`TBA event names failed: ${e.message}`);
+  }
 } else {
   console.log('TBA_KEY not set — keeping previous OPR, awards and district rosters if any.');
   keep('OPR & awards', ['opr', 'awards'], ['tbaAt', 'tbaYears']);
@@ -99,7 +131,10 @@ if (key) {
 }
 
 if (!out.eventNames && prev?.eventNames) out.eventNames = prev.eventNames;
-if (!out.meta.epaAt) { console.error('No EPA data at all — not writing a snapshot.'); process.exit(1); }
+if (!out.meta.epaAt) {
+  console.error('No EPA data at all — not writing a snapshot.');
+  process.exit(1);
+}
 await mkdir(new URL('../data/', import.meta.url), { recursive: true });
 await writeFile(new URL('../data/snapshot.json', import.meta.url), JSON.stringify(out));
 console.log('Wrote data/snapshot.json');

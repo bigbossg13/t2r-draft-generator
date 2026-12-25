@@ -56,7 +56,18 @@ The snapshot build also pulls [Match 13](https://www.match13.com) xP ratings for
 
 The SLFF API needs a free key (message Brennan on the Fantasy First Discord). One person on the team board pastes it into **Settings → SLFF API key** with **Share with the team board** ticked; it's stored on the passcode-protected board (`meta/slffKey`) and everyone who joins gets live picks with nothing to paste. Untick the box to keep a key in just your own browser (a personal key wins over the board's). It's never committed to the repo. Without a key the site makes no SLFF requests.
 
-Region lists and 2027 district lists link themselves to the matching draft on [slff.brennanbibic.com](https://slff.brennanbibic.com) when opened, with our team picked out (or use **Link SLFF draft** to choose one; **Unlink** keeps a list unlinked). While the list is open it checks a live draft every 15 seconds from 5 to 8 PM Pacific (every minute if it hasn't started) and hourly the rest of the day. SLFF allows 20 requests a minute per key, so on the team board one browser fetches per interval and shares the result with everyone through `meta/slffLive` (click "updated …" in the draft bar to check right away). Once a draft is Closed or Finalized its picks are saved in the browser and SLFF is never asked about it again, strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. Drafted teams are skipped by the next-pick card and by Copy for Discord. The link is saved with the list (and shared on the team board); the picks themselves always come fresh from SLFF.
+Region lists and 2027 district lists link themselves to the matching draft on [slff.brennanbibic.com](https://slff.brennanbibic.com) when opened, with our team picked out. Use **Link SLFF draft** to choose a different one; **Unlink** keeps a list unlinked.
+
+A linked list strikes off every drafted team with who took it and the pick number, highlights our picks, and shows who's on the clock. The next-pick card and Copy for Discord skip drafted teams. The link is saved with the list; the picks always come from SLFF.
+
+How often it checks, while the list is open:
+
+| When | Live draft | Not started yet |
+| --- | --- | --- |
+| 5 to 8 PM Pacific | every 15 seconds | every minute |
+| Rest of the day | hourly | hourly |
+
+Closed and Finalized drafts are saved in the browser and never checked again. SLFF allows 20 requests a minute per key, so on the team board one browser does each check and shares the result with everyone through `meta/slffLive`. Click "updated …" in the draft bar to check right away.
 
 ## Team board (shared lists)
 
@@ -68,3 +79,21 @@ Lists can be shared live with the whole team through Firebase Realtime Database 
 - **Security:** a board lives at `/boards/<sha256 of passcode>`, and the rules deny listing `/boards`, so only people who know the passcode can find or edit it. Use a passphrase that's hard to guess. To lock everyone out, change the passcode (start a new board) and share lists to it.
 
 The security rules live in `firebase/database.rules.json`. Paste them into Firebase console → Realtime Database → **Rules** → Publish whenever they change.
+
+## Code map
+
+Plain ES modules with no build step. The deploy swaps `__BUILD__` in each import for the commit, so browsers always load matching files.
+
+| File | What it does |
+| --- | --- |
+| `js/app.js` | Starts the site |
+| `js/store.js`, `js/dom.js` | Shared state and saved settings; small page helpers |
+| `js/scoring.js` | The T2R formula |
+| `js/api.js`, `js/data.js` | Statbotics, TBA and Match 13 requests; loading them into the site |
+| `js/regions.js`, `js/region-rosters.js`, `js/pools.js` | Regions, their rosters (generated, don't edit) and team pools |
+| `js/generator.js`, `js/settings.js` | New list panel; Settings window and theme |
+| `js/lists.js`, `js/picks.js`, `js/transfer.js` | Saved lists; marking teams taken; Discord copy, CSV and backups |
+| `js/list-view.js`, `js/table.js`, `js/next-pick.js`, `js/drawer.js` | The list, its sorting and dragging, the next-pick card, team details |
+| `js/slff.js`, `js/draft.js`, `js/draft-link.js` | SLFF requests; following a live draft; linking a list to one |
+| `js/team.js`, `js/board.js` | Firebase sync; the team board window |
+| `scripts/` | Builds the data snapshot and syncs regions from the league sheet |

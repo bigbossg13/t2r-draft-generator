@@ -4,15 +4,22 @@
 // once; /api/draft-status/{id} is polled for picks.
 const BASE = 'https://slff.brennanbibic.com/api';
 let KEY = '';
-export const setSlffKey = (k) => { KEY = (k || '').trim(); };
+export const setSlffKey = (k) => {
+  KEY = (k || '').trim();
+};
 export const hasSlffKey = () => !!KEY;
 
 async function get(path) {
   if (!KEY) throw Object.assign(new Error('SLFF needs an API key. Add it in Settings.'), { noKey: true });
   const res = await fetch(`${BASE}${path}`, { headers: { 'X-API-Key': KEY } });
-  if (res.status === 401) throw Object.assign(new Error('SLFF didn\'t accept the API key. Check it in Settings.'), { noKey: true });
-  if (res.status === 403) throw Object.assign(new Error('This SLFF API key has been turned off. Ask Brennan for a new one.'), { noKey: true });
-  if (res.status === 429) throw Object.assign(new Error('SLFF rate limit hit, retrying in a minute'), { limited: true });
+  if (res.status === 401)
+    throw Object.assign(new Error("SLFF didn't accept the API key. Check it in Settings."), { noKey: true });
+  if (res.status === 403)
+    throw Object.assign(new Error('This SLFF API key has been turned off. Ask Brennan for a new one.'), {
+      noKey: true,
+    });
+  if (res.status === 429)
+    throw Object.assign(new Error('SLFF rate limit hit, retrying in a minute'), { limited: true });
   if (!res.ok) throw new Error(`SLFF returned ${res.status}`);
   return res.json();
 }
@@ -24,8 +31,21 @@ export const fetchLeagueDrafts = async (leagueId) => (await get(`/leagues/${leag
 export async function fetchDraft(draftId) {
   const d = await get(`/drafts/${draftId}`);
   const teams = {};
-  for (const t of d.draftTeams || []) teams[t.team_id] = { short: t.team_short || t.team?.short_name || '?', name: t.team?.friendly_name || t.team_short || '', slot: t.slot };
-  return { name: d.draft?.draft_name, teams, ...normStatus(d.status, d.current, (d.draftPicks || []).filter((p) => p.assigned_team_id != null)) };
+  for (const t of d.draftTeams || [])
+    teams[t.team_id] = {
+      short: t.team_short || t.team?.short_name || '?',
+      name: t.team?.friendly_name || t.team_short || '',
+      slot: t.slot,
+    };
+  return {
+    name: d.draft?.draft_name,
+    teams,
+    ...normStatus(
+      d.status,
+      d.current,
+      (d.draftPicks || []).filter((p) => p.assigned_team_id != null),
+    ),
+  };
 }
 
 export async function fetchDraftStatus(draftId) {
@@ -36,28 +56,52 @@ export async function fetchDraftStatus(draftId) {
 function normStatus(status, current, picks, total = null) {
   const byTeam = {}; // FRC team -> [{ by, n }]
   for (const p of picks) {
-    const t = +p.pick_id; if (!t) continue;
+    const t = +p.pick_id;
+    if (!t) continue;
     (byTeam[t] ||= []).push({ by: p.assigned_team_id, n: p.pick_number ?? null });
   }
   return { status, current: current || null, picks: byTeam, made: picks.length, total, at: Date.now() };
 }
 
 // Best guess at which draft matches a list: "Midwest" -> "Midwest 2027", "West/Pacific" -> "West+Pacific 2027".
-const norm = (s) => String(s || '').toLowerCase().replace(/\b20\d\d\b/g, '').replace(/[^a-z0-9]/g, '');
+const norm = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/\b20\d\d\b/g, '')
+    .replace(/[^a-z0-9]/g, '');
 export function suggestDraft(drafts, names) {
   const want = names.map(norm).filter(Boolean);
-  return drafts.find((d) => want.includes(norm(d.draft_name))) || drafts.find((d) => want.some((w) => norm(d.draft_name).startsWith(w) || w.startsWith(norm(d.draft_name)))) || null;
+  return (
+    drafts.find((d) => want.includes(norm(d.draft_name))) ||
+    drafts.find((d) => want.some((w) => norm(d.draft_name).startsWith(w) || w.startsWith(norm(d.draft_name)))) ||
+    null
+  );
 }
 
 // Draft state another teammate fetched, read back from the team board: keep only the fields and types we expect.
 export function cleanShared(v) {
   const num = (x) => (x == null || Number.isNaN(+x) ? null : +x);
-  const picks = {}, teams = {};
-  for (const [t, ps] of Object.entries(v.picks || {})) if (+t && Array.isArray(ps)) picks[+t] = ps.map((p) => ({ by: num(p.by), n: num(p.n) }));
-  for (const [id, t] of Object.entries(v.teams || {})) if (+id) teams[+id] = { short: String(t.short ?? '?'), name: String(t.name ?? ''), slot: num(t.slot) };
+  const picks = {},
+    teams = {};
+  for (const [t, ps] of Object.entries(v.picks || {}))
+    if (+t && Array.isArray(ps)) picks[+t] = ps.map((p) => ({ by: num(p.by), n: num(p.n) }));
+  for (const [id, t] of Object.entries(v.teams || {}))
+    if (+id) teams[+id] = { short: String(t.short ?? '?'), name: String(t.name ?? ''), slot: num(t.slot) };
   const c = v.current;
   return {
-    name: String(v.name ?? ''), status: String(v.status ?? ''), teams, picks, made: num(v.made) || 0, total: num(v.total), at: num(v.at) || 0,
-    current: c ? { team_id: num(c.team_id), pick_number: num(c.pick_number), deadline_utc: c.deadline_utc && !Number.isNaN(Date.parse(c.deadline_utc)) ? String(c.deadline_utc) : null } : null,
+    name: String(v.name ?? ''),
+    status: String(v.status ?? ''),
+    teams,
+    picks,
+    made: num(v.made) || 0,
+    total: num(v.total),
+    at: num(v.at) || 0,
+    current: c
+      ? {
+          team_id: num(c.team_id),
+          pick_number: num(c.pick_number),
+          deadline_utc: c.deadline_utc && !Number.isNaN(Date.parse(c.deadline_utc)) ? String(c.deadline_utc) : null,
+        }
+      : null,
   };
 }
