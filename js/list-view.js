@@ -186,14 +186,17 @@ export function renderList() {
       const cls = c >= max ? 'picked' : c > 0 ? 'half' : '';
       const dp = draftPicks(l, t);
       const ours = dp?.some((p) => p.by === l.slff.ourTeam);
-      let pickLabel = 'Mark taken';
-      if (dp) pickLabel = (ours ? 'Ours' : esc(slffTeam(l, dp[0].by).short)) + (dp[0].n ? ` · #${dp[0].n}` : '');
+      let pickLabel = 'Mark<span class="wide-only"> taken</span>';
+      if (dp)
+        pickLabel =
+          (ours ? 'Ours' : esc(slffTeam(l, dp[0].by).short)) +
+          (dp[0].n ? `<span class="wide-only"> · #${dp[0].n}</span>` : '');
       else if (c > 0) pickLabel = max === 2 ? `${c} of 2` : 'Taken';
       const pickCls = (c >= max ? 'full' : c > 0 ? 'p1' : '') + (dp ? ` drafted${ours ? ' ours' : ''}` : '');
       return `<tr data-team="${t}" class="${cls}">
       <td class="c-rank"><div class="rank-cell"><span class="handle" title="Drag to reorder">⋮⋮</span><span class="rank" data-rank="${i}" title="Click to move to a position">${i + 1}</span></div></td>
       <td class="c-team"><div class="team-cell" data-open="${t}"><span class="team-num">${t}${state.notes[t] ? '<span class="note-flag" title="Has notes"></span>' : ''}${l.pool?.type === 'region' && regionCount(t, l.pool.value) >= 2 ? ` <span class="chip" title="2-Play: attends two regionals">2-Play</span>` : ''}${tagChip(t)}${c >= max ? '' : oddsChip(odds, t)}</span><span class="team-name">${esc(r.name)}</span></div></td>
-      <td class="num"><span class="score"><span class="score-bar"><i style="width:${Math.min(100, r.score || 0)}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span></td>
+      <td class="num"><span class="score"><span class="score-bar"><i style="width:${Math.min(100, r.score || 0)}%"></i></span><b>${r.score == null ? '<span class="na" title="Missing shooter or pick/place EPA">—</span>' : fmt(r.score)}</b></span><span class="score-delta">${trendText(r)}</span></td>
       <td class="num">${r.shooterEpa != null ? fmt(r.shooterEpa, 0) : NA}</td>
       <td class="num">${r.pnpEpa != null ? fmt(r.pnpEpa, 0) : NA}</td>
       ${YEARS.map((y) => `<td class="num yr">${metricCell(r.years[y] || {}, state.ui.metric)}</td>`).join('')}

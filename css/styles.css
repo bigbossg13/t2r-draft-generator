@@ -408,6 +408,9 @@ table.picklist { width: 100%; border-collapse: separate; border-spacing: 0; font
 @media (min-width: 1440px) and (max-width: 1499px) { .c-sp .delta { display: none; } }
 @media (max-width: 1439px) { .picklist .yr, #metric { display: none; } }
 @media (max-width: 700px), (min-width: 961px) and (max-width: 1180px) { .picklist .c-sp, .picklist .c-opr { display: none; } }
+/* Where the Trend column (or its number) doesn't fit, the change per season sits under the score */
+.score-delta { display: none; }
+@media (max-width: 700px), (min-width: 961px) and (max-width: 1180px), (min-width: 1440px) and (max-width: 1499px) { .score-delta { display: block; } }
 /* keep the Pick button reachable when the table scrolls sideways */
 .picklist td.c-pick { position: sticky; right: 0; background: inherit; }
 .picklist th.c-pick { position: sticky; right: 0; z-index: 3; }
@@ -462,7 +465,16 @@ table.picklist { width: 100%; border-collapse: separate; border-spacing: 0; font
   .list-head .row-gap { width: 100%; }
   .menu-wrap { margin-left: auto; }
   .team-cell { max-width: 128px; }
+  .team-num { white-space: normal; }
+  .wide-only { display: none; }
+  .picklist td, .picklist th { padding-left: 5px; padding-right: 5px; }
+  .c-rank { padding-left: 6px !important; }
+  .rank-cell { gap: 0; }
+  .handle { padding: 12px 4px; }
+  .c-pick { width: 78px; padding-right: 8px !important; }
+  .pick-btn { min-width: 64px; }
 }
+@media (max-width: 385px) { .team-cell { max-width: 100px; } .pick-btn { min-width: 56px; } .c-pick { width: 68px; } }
 
 /* Folding list groups */
 .saved-lists .grp button { padding: 6px 2px; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text-2); border-radius: 6px; }
